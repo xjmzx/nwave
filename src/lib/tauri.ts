@@ -1,0 +1,44 @@
+import { invoke } from "@tauri-apps/api/core";
+
+export interface Entry {
+  name: string;
+  path: string;
+  is_dir: boolean;
+  size: number;
+}
+
+export interface Loaded {
+  duration: number;
+  sample_rate: number;
+  channels: number;
+  /** Flat (min, max) pairs across the file, mono. */
+  peaks: number[];
+}
+
+export type Slot = 0 | 1;
+
+export interface Status {
+  position: number;
+  duration: number;
+  playing: boolean;
+  slot: Slot;
+  loaded: [boolean, boolean];
+  looping: [number, number] | null;
+  volume: number;
+}
+
+export const listDir = (dir: string) => invoke<Entry[]>("list_dir", { dir });
+export const audioLoad = (slot: Slot, path: string) =>
+  invoke<Loaded>("audio_load", { slot, path });
+export const audioPlay = () => invoke<void>("audio_play");
+export const audioPause = () => invoke<void>("audio_pause");
+export const audioSeek = (secs: number) => invoke<void>("audio_seek", { secs });
+export const audioSetLoop = (region: [number, number] | null) =>
+  invoke<void>("audio_set_loop", {
+    start: region ? region[0] : null,
+    end: region ? region[1] : null,
+  });
+export const audioSetVolume = (volume: number) =>
+  invoke<void>("audio_set_volume", { volume });
+export const audioSelect = (slot: Slot) => invoke<void>("audio_select", { slot });
+export const audioStatus = () => invoke<Status>("audio_status");

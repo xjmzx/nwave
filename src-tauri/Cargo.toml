@@ -1,0 +1,29 @@
+[package]
+name = "nwave"
+version = "0.0.1"
+description = "Audio sample editor"
+authors = ["xjmzx"]
+edition = "2021"
+
+[lib]
+name = "nwave_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# Playback lives in Rust, not the webview: WebKitGTK's media element is the
+# part that failed in nsmpl. Same crate and feature set as nplay, which is the
+# evidence this stack plays well. Symphonia decodes FLAC, MP3, AAC/M4A, WAV,
+# Vorbis — not Opus.
+rodio = { version = "0.19", default-features = false, features = ["symphonia-all"] }
+# Decoding goes to symphonia directly (the version rodio already pulls in).
+# rodio's own wrapper hides the file's length from the demuxer, and an MP4/M4A
+# needs it: opening one panicked inside rodio at "Seek errors should not occur
+# during initialization".
+symphonia = { version = "0.5", default-features = false, features = ["all"] }

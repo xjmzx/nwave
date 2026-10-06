@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=nwave
+GenericName=Audio Sample Editor
+Comment=Audition and edit audio samples (ndisc suite)
+Exec=@BINDIR@/nwave
+Icon=@ICONDIR@/nwave.svg
+Terminal=false
+Categories=AudioVideo;Audio;Utility;
+Keywords=audio;samples;loop;edit;wave;
+StartupNotify=true
