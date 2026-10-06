@@ -2,7 +2,8 @@
 
 Audio sample editor for the n-suite: open a library, audition one sample,
 edit it, save a version, publish it. Successor in intent to nsmpl; the design
-is in `xjmzx/nsmpl`, `docs/sample-editor-design-2026-10-06.md`.
+is in `xjmzx/nsmpl`, `docs/sample-editor-design-2026-10-06.md`; the current
+direction, state and macOS test steps are in `docs/direction.md`.
 
 **Status: player only.** Browse folders, load a sample, play, mark and loop a
 region, compare two files (A/B). No edits, no publishing, no keys yet.
