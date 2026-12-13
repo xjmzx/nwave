@@ -5,6 +5,14 @@ export type Span = [number, number];
     playing, so one far-off end suits A and B alike, whatever their lengths. */
 export const WHOLE: Span = [0, 1e6];
 
+/** Where B is while A leads at `t`: the same time, or past its end, where it
+    has got to by repeating in the loop. Null is finished. As the player does. */
+export function follow(t: number, duration: number, loop: Span | null): number | null {
+  if (t < duration) return t;
+  if (!loop || loop[0] >= duration) return null;
+  return loop[0] + ((t - loop[0]) % (duration - loop[0]));
+}
+
 /** Ruler steps in seconds, each with how many small marks it divides into. */
 const STEPS: [number, number][] = [
   [0.0001, 5], [0.0002, 4], [0.0005, 5],

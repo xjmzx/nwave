@@ -79,6 +79,19 @@ fn plays_loops_and_switches() {
         assert!(after.playing);
         assert!((after.position - before).abs() < 0.05);
 
+        // Cue plays both from the beginning, held in the same loop.
+        player.set_loop(Some((0.0, z))).unwrap();
+        player.cue().unwrap();
+        let end = Instant::now() + Duration::from_millis(800);
+        while Instant::now() < end {
+            let s = player.status().unwrap();
+            assert!(s.playing && s.slot == 0 && s.mix == 0.5);
+            assert!(s.position <= z + 0.001, "left the loop");
+            sleep(Duration::from_millis(2));
+        }
+        println!("  both together: in the loop");
+        player.set_loop(None).unwrap();
+
         // Playing off the end stops by itself.
         player.seek(dur - 0.1).unwrap();
         sleep(Duration::from_millis(500));

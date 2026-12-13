@@ -46,6 +46,28 @@ impl Buffer {
         self.rate
     }
 
+    /// One sample. Mono is the same in every channel; a channel the file does
+    /// not have is silent.
+    fn sample(&self, frame: u64, chan: u16) -> f32 {
+        let chan = match self.channels {
+            1 => 0,
+            n if chan < n => chan,
+            _ => return 0.0,
+        };
+        self.samples[frame as usize * self.channels as usize + chan as usize]
+    }
+
+    /// Between two frames, for a sample at another rate than the leader's.
+    fn sample_at(&self, x: f64, chan: u16) -> f32 {
+        let i = x as u64;
+        let a = self.sample(i, chan);
+        let part = (x - i as f64) as f32;
+        if part == 0.0 {
+            return a;
+        }
+        a + (self.sample((i + 1).min(self.frames() - 1), chan) - a) * part
+    }
+
     /// `n` (min, max) pairs across the whole file, channels mixed to mono —
     /// what a waveform overview draws. Returned flat: min0, max0, min1, …
     pub fn peaks(&self, n: usize) -> Vec<f32> {
@@ -176,9 +198,17 @@ struct Global {
     playing: AtomicBool,
     /// f32 bits.
     volume: AtomicU32,
+    /// How much of each slot is heard, f32 bits: 0 is A alone, 1 is B alone,
+    /// between them both.
+    mix: AtomicU32,
 }
 
-/// State of one voice — one buffer being played. Switching A/B or loading a
+/// How quickly a change of mix is followed, in seconds. Long enough not to
+/// click, short enough that a switch still feels immediate.
+const MIX_EASE: f32 = 0.005;
+
+/// State of one voice: one slot leading, with the other read in step with it.
+/// Positions and loop bounds are in the leader's frames. Switching A/B or loading a
 /// file retires the old voice (`alive = false`) and starts a new one, so a
 /// retired voice can never write to the position the interface is reading.
 struct Voice {
@@ -190,17 +220,34 @@ struct Voice {
     loop_end: AtomicU64,
 }
 
+/// One frame about to be played.
+#[derive(Clone, Copy)]
+struct Frame {
+    lead: u64,
+    /// Where the other sample is at this moment, in its own frames.
+    other: Option<f64>,
+    gain: [f32; 2],
+}
+
 /// What the output thread pulls samples from. Never ends while its voice is
 /// alive: paused is silence, so the device stays open and resume is instant.
+///
+/// Both samples are read from the one position, so they cannot drift apart.
 #[derive(Clone)]
 struct BufSource {
-    buf: Buffer,
+    lead: Buffer,
+    other: Option<Buffer>,
+    /// The leader is B, so a mix of 1 is all leader.
+    lead_is_b: bool,
+    channels: u16,
     voice: Arc<Voice>,
     global: Arc<Global>,
+    /// The mix as heard, following the one asked for.
+    mix: f32,
     /// Channel within the current frame.
     chan: u16,
     /// Frame being emitted; `None` is silence.
-    cur: Option<u64>,
+    cur: Option<Frame>,
 }
 
 impl Iterator for BufSource {
@@ -211,26 +258,73 @@ impl Iterator for BufSource {
             return None;
         }
         if self.chan == 0 {
-            self.cur = self.next_frame();
+            self.follow_mix();
+            self.cur = self.next_frame().map(|f| self.frame(f));
         }
         let s = match self.cur {
             Some(f) => {
-                let v = f32::from_bits(self.global.volume.load(Relaxed));
-                self.buf.samples[f as usize * self.buf.channels as usize + self.chan as usize] * v
+                let mut s = 0.0;
+                if f.gain[0] > 0.0 {
+                    s += self.lead.sample(f.lead, self.chan) * f.gain[0];
+                }
+                if let (Some(b), Some(x)) = (&self.other, f.other) {
+                    s += b.sample_at(x, self.chan) * f.gain[1];
+                }
+                s * f32::from_bits(self.global.volume.load(Relaxed))
             }
             None => 0.0,
         };
-        self.chan = (self.chan + 1) % self.buf.channels;
+        self.chan = (self.chan + 1) % self.channels;
         Some(s)
     }
 }
 
 impl BufSource {
+    fn follow_mix(&mut self) {
+        let want = f32::from_bits(self.global.mix.load(Relaxed));
+        let gap = want - self.mix;
+        if gap == 0.0 {
+            return;
+        }
+        if gap.abs() < 0.0005 || !self.global.playing.load(Relaxed) {
+            self.mix = want;
+        } else {
+            self.mix += gap / (self.lead.rate as f32 * MIX_EASE).max(1.0);
+        }
+    }
+
+    /// The two levels add up to one, so samples that do not clip alone do not
+    /// clip together.
+    fn frame(&self, lead: u64) -> Frame {
+        let m = if self.lead_is_b {
+            1.0 - self.mix
+        } else {
+            self.mix
+        };
+        let gain = [1.0 - m, m];
+        let other = if m > 0.0 { self.other_at(lead) } else { None };
+        Frame { lead, other, gain }
+    }
+
+    /// Where the other sample is when the leader is at `lead`: the same point
+    /// in time. Past its end it repeats along with the loop, so two bars fill
+    /// four; with no loop it has simply finished.
+    fn other_at(&self, lead: u64) -> Option<f64> {
+        let b = self.other.as_ref()?;
+        let ratio = b.rate as f64 / self.lead.rate as f64;
+        let looping = self
+            .voice
+            .loop_on
+            .load(Relaxed)
+            .then(|| self.voice.loop_start.load(Relaxed) as f64 * ratio);
+        repeat(lead as f64 * ratio, b.frames() as f64, looping)
+    }
+
     fn next_frame(&mut self) -> Option<u64> {
         if !self.global.playing.load(Relaxed) {
             return None;
         }
-        let frames = self.buf.frames();
+        let frames = self.lead.frames();
         let seen = self.voice.pos.load(Relaxed);
         let mut p = seen;
         if self.voice.loop_on.load(Relaxed) {
@@ -255,15 +349,25 @@ impl BufSource {
     }
 }
 
+/// `x` within something `len` long. Past the end it goes round between the
+/// loop's start and the end; `None` if there is no loop, or nothing in it.
+fn repeat(x: f64, len: f64, loop_start: Option<f64>) -> Option<f64> {
+    if x < len {
+        return Some(x);
+    }
+    let start = loop_start.filter(|s| *s < len)?;
+    Some(start + (x - start) % (len - start))
+}
+
 impl Source for BufSource {
     fn current_frame_len(&self) -> Option<usize> {
         None
     }
     fn channels(&self) -> u16 {
-        self.buf.channels
+        self.channels
     }
     fn sample_rate(&self) -> u32 {
-        self.buf.rate
+        self.lead.rate
     }
     fn total_duration(&self) -> Option<Duration> {
         None
@@ -272,11 +376,15 @@ impl Source for BufSource {
 
 struct Inner {
     slots: [Option<Buffer>; 2],
+    /// The slot that leads: its position, loop and length count. The one
+    /// heard, or A when both are.
     active: usize,
     voice: Option<Arc<Voice>>,
     /// The loop region in seconds, kept so it survives an A/B switch between
     /// buffers of different sample rates.
     loop_secs: Option<(f64, f64)>,
+    /// The silent slot changed since the voice started, which has the old one.
+    stale: bool,
 }
 
 #[derive(Clone, Debug, serde::Serialize)]
@@ -285,8 +393,10 @@ pub struct Status {
     pub position: f64,
     pub duration: f64,
     pub playing: bool,
-    /// 0 = A, 1 = B.
+    /// The slot that leads: 0 = A, 1 = B. A, when both are heard.
     pub slot: usize,
+    /// 0 is A alone, 1 is B alone, between them both.
+    pub mix: f32,
     pub loaded: [bool; 2],
     pub looping: Option<(f64, f64)>,
     pub volume: f32,
@@ -313,21 +423,23 @@ impl Player {
             global: Arc::new(Global {
                 playing: AtomicBool::new(false),
                 volume: AtomicU32::new(1.0f32.to_bits()),
+                mix: AtomicU32::new(0.0f32.to_bits()),
             }),
             inner: Mutex::new(Inner {
                 slots: [None, None],
                 active: 0,
                 voice: None,
                 loop_secs: None,
+                stale: false,
             }),
         }
     }
 
     /// Put a decoded file in a slot, leaving the other slot alone. With the
     /// other one empty this is "open a new sample": it stops playback, drops
-    /// the loop and starts from the beginning. With both in use it is a
-    /// comparison: loop and transport stay, and a sample replaced while it is
-    /// being heard gives way to the new one at the same point.
+    /// the loop and starts from the beginning. With both in use the loop and
+    /// transport stay, and a sample replaced while it is being heard gives way
+    /// to the new one at the same point.
     pub fn load(&self, slot: usize, buf: Buffer) -> Result<(), String> {
         let mut g = self.inner.lock().map_err(|e| e.to_string())?;
         if slot > 1 {
@@ -335,18 +447,24 @@ impl Player {
         }
         if g.slots[1 - slot].is_none() {
             self.global.playing.store(false, Relaxed);
+            Self::retire(&mut g);
             g.slots[slot] = Some(buf);
             g.active = slot;
             g.loop_secs = None;
-            return self.start_voice(&mut g, 0.0);
+            self.set_mix_level(slot as f32);
+            return self.start_voice(&mut g, 0.0, slot as f32);
         }
-        let t = Self::position(&g);
-        g.slots[slot] = Some(buf);
-        if g.active != slot {
+        if !self.heard(slot) {
+            g.slots[slot] = Some(buf);
+            g.stale = true;
             return Ok(());
         }
-        let t = Self::landing(&g, t);
-        self.start_voice(&mut g, t)
+        let mut t = Self::retire(&mut g);
+        g.slots[slot] = Some(buf);
+        if g.active == slot {
+            t = Self::landing(&g, t);
+        }
+        self.start_voice(&mut g, t, self.mix())
     }
 
     /// Empty a slot. If it was being heard, the other one takes over.
@@ -355,61 +473,133 @@ impl Player {
         if slot > 1 {
             return Err("no such slot".into());
         }
-        let t = Self::position(&g);
-        g.slots[slot] = None;
-        if g.active != slot {
-            return Ok(());
-        }
         if g.slots[1 - slot].is_none() {
             self.global.playing.store(false, Relaxed);
+            Self::retire(&mut g);
+            g.slots[slot] = None;
             g.loop_secs = None;
-            return self.start_voice(&mut g, 0.0);
+            return Ok(());
         }
-        g.active = 1 - slot;
-        let t = Self::landing(&g, t);
-        self.start_voice(&mut g, t)
+        if !self.heard(slot) {
+            g.slots[slot] = None;
+            g.stale = true;
+            return Ok(());
+        }
+        let mut t = Self::retire(&mut g);
+        g.slots[slot] = None;
+        if g.active == slot {
+            g.active = 1 - slot;
+            t = Self::landing(&g, t);
+        }
+        let only = (1 - slot) as f32;
+        self.set_mix_level(only);
+        self.start_voice(&mut g, t, only)
     }
 
-    /// Where to carry on in the active buffer after `t` in another: the same
-    /// point, or if it is too short for that, the loop's start or the beginning.
+    /// Where to carry on in the leading buffer after `t` in another: the same
+    /// point, or if it is too short for that, where it has got to by repeating
+    /// within the loop, or else the beginning.
     fn landing(g: &Inner, t: f64) -> f64 {
         let dur = g.slots[g.active].as_ref().map_or(0.0, Buffer::duration);
-        if t < dur {
-            return t;
-        }
-        g.loop_secs
-            .map(|(start, _)| start)
-            .filter(|s| *s < dur)
-            .unwrap_or(0.0)
+        repeat(t, dur, g.loop_secs.map(|(start, _)| start)).unwrap_or(0.0)
     }
 
-    /// Switch to the other slot at the same point in time, keeping the
-    /// transport state — the A/B comparison.
+    fn mix(&self) -> f32 {
+        f32::from_bits(self.global.mix.load(Relaxed))
+    }
+
+    fn set_mix_level(&self, m: f32) {
+        self.global.mix.store(m.to_bits(), Relaxed);
+    }
+
+    /// Whether any of `slot` is in the mix.
+    fn heard(&self, slot: usize) -> bool {
+        self.mix() != (1 - slot) as f32
+    }
+
+    /// Hear one slot alone, at the same point in time, keeping the transport
+    /// state — the A/B comparison.
     pub fn select(&self, slot: usize) -> Result<(), String> {
         let mut g = self.inner.lock().map_err(|e| e.to_string())?;
         if slot > 1 || g.slots[slot].is_none() {
             return Err("nothing loaded there".into());
         }
-        if slot == g.active && g.voice.is_some() {
+        self.lead(&mut g, slot, slot as f32)
+    }
+
+    /// Fade between A (0) and B (1). Anywhere between, both are heard in step
+    /// and B follows A.
+    pub fn set_mix(&self, mix: f32) -> Result<(), String> {
+        if !mix.is_finite() {
+            return Err("not a mix".into());
+        }
+        if mix <= 0.0 {
+            return self.select(0);
+        }
+        if mix >= 1.0 {
+            return self.select(1);
+        }
+        let mut g = self.inner.lock().map_err(|e| e.to_string())?;
+        if g.slots.iter().any(Option::is_none) {
+            return Err("load both A and B first".into());
+        }
+        self.lead(&mut g, 0, mix)
+    }
+
+    /// Go to the beginning. With both loaded, play them together from there;
+    /// with one, carry on as it was, playing or not.
+    pub fn cue(&self) -> Result<(), String> {
+        let mut g = self.inner.lock().map_err(|e| e.to_string())?;
+        if g.slots.iter().any(Option::is_none) {
+            if let Some(v) = &g.voice {
+                v.pos.store(0, Relaxed);
+            }
             return Ok(());
         }
-        let t = Self::position(&g);
+        let mut mix = self.mix();
+        if mix <= 0.0 || mix >= 1.0 {
+            mix = 0.5;
+        }
+        Self::retire(&mut g);
+        g.active = 0;
+        self.set_mix_level(mix);
+        self.start_voice(&mut g, 0.0, mix)?;
+        self.global.playing.store(true, Relaxed);
+        Ok(())
+    }
+
+    /// Set the mix with `slot` leading, changing voice only if it has to.
+    fn lead(&self, g: &mut Inner, slot: usize, mix: f32) -> Result<(), String> {
+        let both = mix > 0.0 && mix < 1.0;
+        if slot == g.active && !(both && g.stale) {
+            self.set_mix_level(mix);
+            return Ok(());
+        }
+        let from = self.mix();
+        if slot == g.active {
+            self.set_mix_level(mix);
+            let t = Self::retire(g);
+            return self.start_voice(g, t, from);
+        }
         // A shorter sample may have nothing at this point. Refuse and play on:
         // switching would run straight off its end and stop. Sitting at the
         // end of the current one is fine, both are simply finished.
+        let t = Self::position(g);
         let dur = |i: usize| g.slots[i].as_ref().map_or(0.0, Buffer::duration);
-        let lands = match g.loop_secs {
-            Some((start, _)) if t >= dur(slot) => start,
-            _ => t,
-        };
-        if lands >= dur(slot) && t < dur(g.active) {
+        let start = g.loop_secs.map(|(start, _)| start);
+        if repeat(t, dur(slot), start).is_none() && t < dur(g.active) {
             return Err(format!(
                 "{} is shorter and has nothing at this point",
                 ["A", "B"][slot]
             ));
         }
+        self.set_mix_level(mix);
+        let mut t = Self::retire(g);
         g.active = slot;
-        self.start_voice(&mut g, t)
+        if g.loop_secs.is_some() {
+            t = Self::landing(g, t);
+        }
+        self.start_voice(g, t, from)
     }
 
     /// The buffer in `slot`; cheap, the samples are shared.
@@ -474,6 +664,7 @@ impl Player {
             duration: g.slots[g.active].as_ref().map_or(0.0, |b| b.duration()),
             playing: self.global.playing.load(Relaxed),
             slot: g.active,
+            mix: self.mix(),
             loaded: [g.slots[0].is_some(), g.slots[1].is_some()],
             looping: g.loop_secs,
             volume: f32::from_bits(self.global.volume.load(Relaxed)),
@@ -487,30 +678,48 @@ impl Player {
         }
     }
 
-    /// Retire the current voice and start one on the active slot at `secs`.
-    fn start_voice(&self, g: &mut Inner, secs: f64) -> Result<(), String> {
-        if let Some(old) = g.voice.take() {
-            old.alive.store(false, Relaxed);
+    /// Stop the current voice, and say where it had got to. Stopped first and
+    /// read second, so that the next one starts where this one left off.
+    fn retire(g: &mut Inner) -> f64 {
+        if let Some(v) = &g.voice {
+            v.alive.store(false, Relaxed);
         }
-        let Some(buf) = g.slots[g.active].clone() else {
+        let t = Self::position(g);
+        g.voice = None;
+        t
+    }
+
+    /// Start a voice on the leading slot at `secs`, easing from the mix `from`
+    /// to the one now set.
+    fn start_voice(&self, g: &mut Inner, secs: f64, from: f32) -> Result<(), String> {
+        Self::retire(g);
+        g.stale = false;
+        let Some(lead) = g.slots[g.active].clone() else {
             return Ok(());
         };
+        let other = g.slots[1 - g.active].clone();
         let voice = Arc::new(Voice {
             alive: AtomicBool::new(true),
-            pos: AtomicU64::new(to_frames(secs, &buf)),
+            pos: AtomicU64::new(to_frames(secs, &lead)),
             loop_on: AtomicBool::new(false),
             loop_start: AtomicU64::new(0),
             loop_end: AtomicU64::new(0),
         });
-        apply_loop(&voice, &buf, g.loop_secs);
+        apply_loop(&voice, &lead, g.loop_secs);
         g.voice = Some(voice.clone());
         self.tx
             .lock()
             .map_err(|e| e.to_string())?
             .send(BufSource {
-                buf,
+                channels: lead
+                    .channels
+                    .max(other.as_ref().map_or(0, |b: &Buffer| b.channels)),
+                lead,
+                other,
+                lead_is_b: g.active == 1,
                 voice,
                 global: self.global.clone(),
+                mix: from,
                 chan: 0,
                 cur: None,
             })
@@ -589,31 +798,166 @@ mod tests {
         assert_eq!(b.peaks(10), b.peaks_between(0, 1000, 10));
     }
 
-    #[test]
-    fn a_loop_past_the_end_is_the_whole_sample() {
-        let buf = ramp(1);
+    /// A source playing from `pos`, with A leading.
+    fn source(
+        a: Buffer,
+        b: Option<Buffer>,
+        mix: f32,
+        pos: u64,
+        l: Option<(f64, f64)>,
+    ) -> BufSource {
         let voice = Arc::new(Voice {
             alive: AtomicBool::new(true),
-            pos: AtomicU64::new(998),
+            pos: AtomicU64::new(pos),
             loop_on: AtomicBool::new(false),
             loop_start: AtomicU64::new(0),
             loop_end: AtomicU64::new(0),
         });
-        apply_loop(&voice, &buf, Some((0.0, 1e6)));
-        let mut src = BufSource {
-            buf,
+        apply_loop(&voice, &a, l);
+        BufSource {
+            channels: a.channels.max(b.as_ref().map_or(0, |b| b.channels)),
+            lead: a,
+            other: b,
+            lead_is_b: false,
             voice,
             global: Arc::new(Global {
                 playing: AtomicBool::new(true),
                 volume: AtomicU32::new(1.0f32.to_bits()),
+                mix: AtomicU32::new(mix.to_bits()),
             }),
+            mix,
             chan: 0,
             cur: None,
-        };
+        }
+    }
+
+    fn flat(value: f32, frames: usize, channels: u16, rate: u32) -> Buffer {
+        Buffer {
+            samples: Arc::new(vec![value; frames * channels as usize]),
+            channels,
+            rate,
+        }
+    }
+
+    fn near(got: &[f32], want: &[f32]) {
+        assert_eq!(got.len(), want.len());
+        for (g, w) in got.iter().zip(want) {
+            assert!((g - w).abs() < 1e-5, "{got:?} is not {want:?}");
+        }
+    }
+
+    #[test]
+    fn a_loop_past_the_end_is_the_whole_sample() {
+        let mut src = source(ramp(1), None, 0.0, 998, Some((0.0, 1e6)));
         // Last frame, then straight to the first: nothing lost or added.
         let got: Vec<f32> = src.by_ref().take(4).collect();
         assert_eq!(got, [0.0998, 0.0999, 0.0, 0.0001]);
         assert!(src.global.playing.load(Relaxed));
+    }
+
+    #[test]
+    fn both_are_read_in_step() {
+        let take = |s: BufSource, n: usize| s.take(n).collect::<Vec<f32>>();
+        // The same sample twice is that sample, at any mix, round the loop too.
+        let twice = source(ramp(1), Some(ramp(1)), 0.3, 998, Some((0.0, 1e6)));
+        near(&take(twice, 4), &[0.0998, 0.0999, 0.0, 0.0001]);
+
+        // At either end only one is heard, exactly.
+        let a = || flat(0.5, 1000, 1, 1000);
+        let end = |m| take(source(a(), Some(ramp(1)), m, 10, None), 2);
+        assert_eq!(end(0.0), [0.5, 0.5]);
+        assert_eq!(end(1.0), [0.001, 0.0011]);
+
+        // A B half as long fills the loop by repeating, and does not if there
+        // is no loop.
+        let half = |l| {
+            take(
+                source(flat(0.0, 2000, 1, 1000), Some(ramp(1)), 0.5, 999, l),
+                3,
+            )
+        };
+        near(&half(Some((0.0, 1e6))), &[0.04995, 0.0, 0.00005]);
+        near(&half(None), &[0.04995, 0.0, 0.0]);
+
+        // Another rate: the same point in time, not the same frame number.
+        let mut fast = ramp(2);
+        fast.rate = 2000;
+        let s = source(flat(0.0, 1000, 1, 1000), Some(fast), 0.5, 100, None);
+        near(&take(s, 2), &[0.01, 0.0101]);
+
+        // Mono beside stereo is heard on both sides.
+        let s = source(
+            flat(0.2, 100, 2, 1000),
+            Some(flat(0.4, 100, 1, 1000)),
+            0.5,
+            0,
+            None,
+        );
+        assert_eq!(s.channels, 2);
+        near(&take(s, 2), &[0.3, 0.3]);
+    }
+
+    #[test]
+    fn the_mix_eases_and_never_clips() {
+        let s = source(
+            flat(1.0, 48000, 1, 48000),
+            Some(flat(-1.0, 48000, 1, 48000)),
+            0.0,
+            0,
+            None,
+        );
+        s.global.mix.store(1.0f32.to_bits(), Relaxed);
+        let got: Vec<f32> = s.take(4800).collect();
+        assert!(got.windows(2).all(|w| (w[1] - w[0]).abs() < 0.01), "a jump");
+        assert_eq!(*got.last().unwrap(), -1.0);
+        let s = source(
+            flat(1.0, 100, 1, 1000),
+            Some(flat(1.0, 100, 1, 1000)),
+            0.5,
+            0,
+            None,
+        );
+        assert!(s.take(50).all(|v| v <= 1.0));
+    }
+
+    #[test]
+    fn cue_plays_both() {
+        let p = Player::new();
+        p.set_volume(0.0);
+        let st = || p.status().unwrap();
+        assert!(p.set_mix(0.5).is_err());
+
+        // One sample: back to the beginning, and still paused.
+        p.load(0, ramp(10)).unwrap();
+        p.seek(3.0).unwrap();
+        p.cue().unwrap();
+        assert_eq!((st().position, st().playing, st().mix), (0.0, false, 0.0));
+
+        // Two: together, A leading, whichever was heard before.
+        p.load(1, ramp(4)).unwrap();
+        p.select(1).unwrap();
+        assert_eq!((st().slot, st().mix), (1, 1.0));
+        p.cue().unwrap();
+        assert_eq!((st().slot, st().mix, st().playing), (0, 0.5, true));
+        assert_eq!(st().duration, 10.0);
+        p.pause();
+
+        // A mix already chosen is kept; the ends are one sample alone.
+        p.set_mix(0.2).unwrap();
+        p.cue().unwrap();
+        p.pause();
+        assert_eq!(st().mix, 0.2);
+        p.set_loop(Some((0.0, 1e6))).unwrap();
+        p.seek(9.0).unwrap();
+        p.set_mix(1.0).unwrap();
+        // Nine seconds in, the four-second B is a second into its third time.
+        assert_eq!((st().slot, st().position), (1, 1.0));
+        p.set_mix(0.5).unwrap();
+        assert_eq!((st().slot, st().mix), (0, 0.5));
+
+        // Emptying one leaves the other alone in the mix.
+        p.unload(0).unwrap();
+        assert_eq!((st().slot, st().mix), (1, 1.0));
     }
 
     #[test]

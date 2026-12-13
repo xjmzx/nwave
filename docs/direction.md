@@ -21,7 +21,9 @@ shorter, current picture.
   parked, not dropped. Work goes into handling loops and moving between A and B
   (section 4a). What follows still holds for when they are picked up again.
 - **A new app, not a rework of nsmpl.** nsmpl stays installed and working; it
-  is a parts bin (section 6).
+  is a parts bin (section 6). The reason to start from the ground up is to see
+  what can be achieved, in the hope of something more solid to offer in nsmpl,
+  however that comes about.
 - **The feature list is a direction, not a specification.** Trim, cut, fades,
   gain, speed with pitch following, simple filters, hiss removal — "the kinds
   of" things to try, one at a time.
@@ -90,8 +92,9 @@ thick part. The bright line is playing.
 | Back to the whole | the × beside the region's times |
 | Resize it | drag either edge; playback carries on |
 | Move it | drag its bar, in the ruler or on a line; or the left / right arrows, one small ruler mark at a time |
-| Go to the beginning | the cue button or Home; keeps playing if it was, and leaves the loop on |
-| Switch A/B | click the other line, the A/B buttons, or Tab |
+| Cue | the cue button or Home: to the beginning, leaving the loop on. With A and B loaded, both play together from there; with one, it plays on if it was playing |
+| Cross-fade | the slider between the A and B buttons; at either end only one is heard |
+| Hear only A or B | click its line or its button, or Tab |
 | Zoom | scroll, around the cursor; Z or the magnifier fits the loop, and again shows everything |
 | Move along when zoomed | Shift+scroll, scroll sideways, drag the ruler, or click the playing line |
 
@@ -118,53 +121,52 @@ thick part. The bright line is playing.
 - Switching to a sample too short to have anything at this point is refused,
   with a message, and playback carries on. It used to run off the end and stop.
 
-## 4b. Ideas, not decided (2026-12-13)
+## 4b. Two loops together (2026-12-13)
 
-From the owner after using 4a on macOS. Notes only, apart from item 1. In the
-order suggested.
+**Scope, from the owner.** nwave stays small. nsmpl showed how hard a full DJ
+tool is, and this is not one. The case to build for is two samples that are
+already loops at the same set tempo, say two 4/4 loops at 100 BPM: load them and
+they are ready. Both follow one loop, the first one's, and cue plays both. No
+loop of its own for B, no tempo matching, no stretching.
 
-**1. A and B from different folders.** Built the same day; see 4a.
+**Built: cue plays both, and a cross-fade.**
 
-**2. A loop each for A and B.** They share one loop at the same times, which
-suits two versions of the same recording. Two different samples rarely have
-their bars in the same place, so comparing loops from each needs a region per
-slot. What a switch should do with the position then is open: start at the
-other loop's beginning, or land at the same point within the bar.
+- One voice reads both samples from one position, so they cannot drift apart.
+  Each end of the fade is that sample alone; a switch is a quick fade (about
+  5 ms) between them.
+- **B follows A.** While both are heard, A's length and loop count and A's
+  waveform is shown. A B longer than A is heard only as far as A goes.
+- **A shorter B repeats** within the loop, so two bars fill four. With no loop
+  it plays once and is silent until A ends.
+- **The two levels add up to one**, so samples that do not clip alone do not
+  clip together. The cost is that different samples sound somewhat quieter
+  together than either alone.
+- Samples at different rates are lined up by time, reading B between its
+  samples. Alone, each is untouched.
 
-**3. Snapping.** The ruler's ticks are round numbers of seconds, and beats
-rarely fall on them: a bar is 2 s at 120 BPM but 1.89 s at 127. Snapping to
-those ticks gives tidy times, and would usually pull an edge off the beat.
-Snapping is most useful against ticks that are beats, which needs item 4. If it
-comes: one switch, off by default, and it follows the ticks on screen, so
-zooming in makes it finer.
+**Not built: a simple guide to the BPM** of what is loaded. Random recordings
+show nothing, so nobody tries to map a tempo onto them. nwave does not check
+that two samples belong together: that is what the guide is for.
 
-**4. BPM.** In the order of how far each can be trusted:
+**Where the BPM comes from.** Checked on the owner's sample folder on the Mac,
+3,963 files:
 
-- **From the loop.** Say how many bars the region is: BPM = bars x 4 x 60 /
-  length in seconds, taking 4 beats to the bar. nsmpl ended up here. Exact if
-  the loop and the count are right, and needs no analysis. It also gives the
-  beat ticks for item 3: the loop's start is beat one.
-- **From the file.** MP3 (`TBPM`), FLAC and Ogg (`BPM`) and M4A (`tmpo`) have a
-  tag for it, and symphonia, already used here, reads all of them. WAV has no
-  standard one; some sample packs and DAWs write an `acid` chunk, which
-  symphonia does not read. The tag is whatever its writer put there.
-- **By analysis.** nsmpl used `aubio tempo`, then switched it off: it reports
-  half or double the tempo. A guess to be confirmed, and one more program to
-  install on each system.
-- **From DAW projects.** Each DAW has its own format, some of them closed.
-  Not suggested: export the audio and use one of the above.
+- **The file name is the best source.** 1,388 have it there, as in
+  `PercLoop_Grip1_105BPM.wav`.
+- **The length confirms it.** That file is exactly 4 bars at 105. Of 300
+  labelled files, 136 were a whole 1, 2, 4, 8 or 16 bars at their label. Those
+  are ready to loop; the rest may be single hits or have a tail.
+- **The length alone is not enough.** 22 of 144 unlabelled files of 1.3 s or
+  more fitted some whole BPM, probably by chance. Without a label, show nothing.
+- **Tags** (`TBPM` in MP3, `BPM` in FLAC and Ogg, `tmpo` in M4A) can be read by
+  symphonia, but few of the owner's files have one.
 
-A worked example, Federico Leocata's "Ephemere" (macOS, 2026-12-13). The owner
-marked a loop by hand from 0 to 9.595 s. Measured, the pattern repeats every
-9.600 s: 4 bars at 100 BPM. The loop was 5 ms short. Counted as 4 bars it reads
-100.05 BPM, so rounding finds the tempo and the beat ticks would put the edge
-right. Snapping to the time ticks would have worked too, but only because 100
-BPM is a round number and the track starts on the beat. `aubio tempo` on its
-first 70 s said 104.35, and the file has no BPM tag.
+So: read the name, then the tag; say "105 BPM, 4 bars" when the length agrees,
+"105 BPM" when it does not, and nothing otherwise. No analysis: `aubio` gave
+104.35 for a track that measures 100.
 
-The suite already shares tempos in `~/.local/share/ndisc-suite/bpm.json`
-(contract: `nplay/schema/bpm-store-v1.md`). nwave could read it. Its rule, that
-an analysis never replaces what a person set, applies if nwave writes to it.
+**Parked:** snapping to the ruler. Samples that are loops already need no
+trimming to the beat.
 
 ## 5. State on 2026-10-06
 

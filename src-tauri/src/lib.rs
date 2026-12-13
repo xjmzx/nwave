@@ -134,6 +134,18 @@ async fn audio_peaks(
     .map_err(|e| e.to_string())
 }
 
+/// Back to the beginning; with both loaded, play them together.
+#[tauri::command]
+fn audio_cue(player: State<Player>) -> Result<(), String> {
+    player.cue()
+}
+
+/// Fade between A (0) and B (1).
+#[tauri::command]
+fn audio_set_mix(player: State<Player>, mix: f32) -> Result<(), String> {
+    player.set_mix(mix)
+}
+
 #[tauri::command]
 fn audio_play(player: State<Player>) -> Result<(), String> {
     player.play()
@@ -185,6 +197,8 @@ pub fn run() {
             audio_unload,
             audio_peaks,
             audio_play,
+            audio_cue,
+            audio_set_mix,
             audio_pause,
             audio_seek,
             audio_set_loop,

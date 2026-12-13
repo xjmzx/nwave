@@ -5,12 +5,14 @@ import { Browser } from "./components/Browser";
 import { Lanes } from "./components/Lanes";
 import { levelScale, Waveform } from "./components/Waveform";
 import {
+  audioCue,
   audioLoad,
   audioPause,
   audioPlay,
   audioSeek,
   audioSelect,
   audioSetLoop,
+  audioSetMix,
   audioSetVolume,
   audioStatus,
   audioUnload,
@@ -32,6 +34,7 @@ const IDLE: Status = {
   duration: 0,
   playing: false,
   slot: 0,
+  mix: 0,
   loaded: [false, false],
   looping: null,
   volume: 1,
@@ -121,6 +124,9 @@ export default function App() {
   const scale = useMemo(() => levelScale(samples.map((s) => s?.peaks)), [samples]);
   const total = Math.max(samples[0]?.duration ?? 0, samples[1]?.duration ?? 0);
   const looping = status.looping !== null;
+  const two = samples[0] !== null && samples[1] !== null;
+  /** Both are heard, B following A. */
+  const both = two && status.mix > 0 && status.mix < 1;
   now.current = { looping, playing: status.playing, loaded: status.loaded };
 
   // A shorter sample can leave the view past the end of the time scale.
@@ -138,9 +144,10 @@ export default function App() {
       .catch(fail);
   };
 
-  /** Back to the very beginning, loop or not, playing on if it was playing. */
+  /** Back to the very beginning, loop or not. Two samples play together from
+      there; one plays on if it was playing. */
   const cue = () => {
-    audioSeek(0)
+    audioCue()
       .then(() => setView((v) => v && slide(v, -v[0], total)))
       .catch(fail);
   };
@@ -172,7 +179,7 @@ export default function App() {
       .then(() => {
         setSamples((s) => (slot ? [s[0], null] : [null, s[1]]));
         // Whichever was heard, it is the other one now.
-        setStatus((s) => ({ ...s, slot: slot ? 0 : 1 }));
+        setStatus((s) => ({ ...s, slot: slot ? 0 : 1, mix: slot ? 0 : 1 }));
       })
       .catch(fail);
   };
@@ -191,7 +198,7 @@ export default function App() {
     audioSetLoop(looping ? null : (region ?? WHOLE)).catch(fail);
   };
 
-  // Space plays and pauses, Home goes to the beginning, L loops, Tab switches A/B,
+  // Space plays and pauses, Home cues, L loops, Tab switches A/B,
   // Z zooms to the loop, and the arrows move the loop by one small ruler mark.
   const keyRef = useRef<(e: KeyboardEvent) => boolean>(() => false);
   keyRef.current = (e) => {
@@ -244,9 +251,9 @@ export default function App() {
         <main className="flex min-h-0 min-w-0 flex-col gap-3">
           <div className="flex items-baseline gap-3 px-1">
             <span className="truncate text-sm">
-              {busy ? `Loading ${busy}…` : active ? name(active.path) : "No sample loaded"}
+              {busy ? `Loading ${busy}…` : both ? `${name(samples[0]!.path)} + ${name(samples[1]!.path)}` : active ? name(active.path) : "No sample loaded"}
             </span>
-            {active && !busy && (
+            {active && !busy && !both && (
               <span className="shrink-0 text-xs text-muted">
                 {(active.sample_rate / 1000).toFixed(1)} kHz ·{" "}
                 {active.channels === 1 ? "mono" : active.channels === 2 ? "stereo" : `${active.channels} ch`}
@@ -277,6 +284,7 @@ export default function App() {
               return s ? [{ slot, name: name(s.path), duration: s.duration }] : [];
             })}
             active={status.slot}
+            both={both}
             total={total}
             view={view}
             position={status.position}
@@ -289,7 +297,7 @@ export default function App() {
           />
 
           <div className="flex flex-wrap items-center gap-2 rounded-lg bg-panel p-2">
-            <button className={btn} onClick={cue} disabled={!active} title="Back to the beginning (Home)">
+            <button className={btn} onClick={cue} disabled={!active} title={two ? "Cue: play A and B together from the beginning (Home)" : "Back to the beginning (Home)"}>
               <SkipBack size={15} />
             </button>
             <button className={btn} onClick={toggle} disabled={!active} title="Play / pause (Space)">
@@ -330,21 +338,37 @@ export default function App() {
               </button>
             )}
 
-            <div className="ml-auto flex items-center gap-1">
+            <div className="ml-auto flex items-center gap-2">
               {([0, 1] as const).map((slot) => (
                 <button
                   key={slot}
+                  style={{ order: slot * 2 }}
+                  aria-pressed={status.loaded[slot] && (both || status.slot === slot)}
                   onClick={() => select(slot)}
                   disabled={!status.loaded[slot]}
-                  title={samples[slot] ? name(samples[slot]!.path) : "Empty"}
+                  title={samples[slot] ? `Hear only ${"AB"[slot]}: ${name(samples[slot]!.path)}` : "Empty"}
                   className={cn(
                     "h-9 w-9 rounded-md bg-surface text-sm font-semibold hover:bg-surfaceHover disabled:opacity-30 disabled:hover:bg-surface",
-                    status.slot === slot && status.loaded[slot] && "bg-fg text-bg hover:bg-fg",
+                    status.loaded[slot] && (both || status.slot === slot) && "bg-fg text-bg hover:bg-fg",
                   )}
                 >
                   {slot === 0 ? "A" : "B"}
                 </button>
               ))}
+              <input
+                type="range"
+                min={0}
+                max={1}
+                step={0.01}
+                value={two ? status.mix : 0.5}
+                disabled={!two}
+                onChange={(e) => audioSetMix(Number(e.target.value)).then(() => setError(null)).catch(fail)}
+                onPointerUp={(e) => e.currentTarget.blur()}
+                aria-label="Fade between A and B"
+                title="Fade between A and B"
+                style={{ order: 1 }}
+                className="w-24 accent-current text-muted disabled:opacity-30"
+              />
             </div>
 
             <label className="flex items-center gap-2 pl-2 text-muted" title="Output level">

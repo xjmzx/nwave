@@ -30,7 +30,10 @@ export interface Status {
   position: number;
   duration: number;
   playing: boolean;
+  /** The slot whose position and length these are; A when both are heard. */
   slot: Slot;
+  /** 0 is A alone, 1 is B alone, between them both. */
+  mix: number;
   loaded: [boolean, boolean];
   looping: [number, number] | null;
   volume: number;
@@ -43,6 +46,8 @@ export const audioUnload = (slot: Slot) => invoke<void>("audio_unload", { slot }
 export const audioPeaks = (slot: Slot, start: number, end: number, n: number) =>
   invoke<Detail>("audio_peaks", { slot, start, end, n });
 export const audioPlay = () => invoke<void>("audio_play");
+export const audioCue = () => invoke<void>("audio_cue");
+export const audioSetMix = (mix: number) => invoke<void>("audio_set_mix", { mix });
 export const audioPause = () => invoke<void>("audio_pause");
 export const audioSeek = (secs: number) => invoke<void>("audio_seek", { secs });
 export const audioSetLoop = (region: [number, number] | null) =>

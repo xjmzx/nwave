@@ -1,13 +1,14 @@
 import { useRef } from "react";
 import { X } from "lucide-react";
-import { slide, type Span } from "../lib/view";
+import { follow, slide, type Span } from "../lib/view";
 import { cn } from "../lib/cn";
 import type { Slot } from "../lib/tauri";
 
 interface Props {
   tracks: { slot: Slot; name: string; duration: number }[];
-  /** The slot being heard. */
+  /** The slot being heard, or A when both are. */
   active: Slot;
+  both: boolean;
   /** Length of the time scale, shared with the waveform above. */
   total: number;
   view: Span | null;
@@ -26,7 +27,7 @@ const DRAG_PX = 4;
     waveform: which is playing, where the loop lies in each, and which part is
     on screen. Click a line to hear it; drag the loop's bar to move the loop. */
 export function Lanes({
-  tracks, active, total, view, position, region, looping, onSelect, onUnload, onAdjust, onView,
+  tracks, active, both, total, view, position, region, looping, onSelect, onUnload, onAdjust, onView,
 }: Props) {
   const drag = useRef<{ x0: number; from: Span | null; moved: boolean } | null>(null);
   if (total <= 0 || tracks.length === 0) return null;
@@ -36,20 +37,25 @@ export function Lanes({
   return (
     <div className="flex flex-col gap-1">
       {tracks.map(({ slot, name, duration }) => {
-        const on = slot === active;
+        const on = both || slot === active;
+        const alone = on && !both;
+        // With both, B follows A: in its loop, and no further than A goes.
+        const lead = both ? tracks[0].duration : duration;
+        const at = follow(position, duration, looping ? (region ?? [0, lead]) : null);
         const bar: Span | null =
           region && region[0] < duration
             ? [region[0], Math.min(region[1], duration)]
             : !region && looping
-              ? [0, duration]
+              ? [0, Math.min(duration, lead)]
               : null;
         return (
           <div
             key={slot}
-            title={on ? "Playing this one" : `Switch to ${slot ? "B" : "A"} (Tab)`}
+            title={alone ? "Playing this one" : both ? `Hear only ${slot ? "B" : "A"}` : `Switch to ${slot ? "B" : "A"} (Tab)`}
             className={cn(
               "relative h-9 touch-none select-none overflow-hidden rounded-md",
-              on ? "bg-surface text-fg" : "cursor-pointer bg-panel text-muted hover:bg-surfaceHover",
+              on ? "bg-surface text-fg" : "bg-panel text-muted",
+              !alone && "cursor-pointer hover:bg-surfaceHover",
             )}
             onPointerDown={(e) => {
               if (e.button !== 0) return;
@@ -69,9 +75,9 @@ export function Lanes({
               const d = drag.current;
               drag.current = null;
               if (!d || d.moved) return;
-              if (!on) onSelect(slot);
+              if (!alone) onSelect(slot);
               else if (view) {
-                // Already playing: the line is a map, so look there.
+                // Already the only one: the line is a map, so look there.
                 const r = e.currentTarget.getBoundingClientRect();
                 const at = ((e.clientX - r.left) / r.width) * total;
                 onView(slide(view, at - (view[0] + view[1]) / 2, total));
@@ -115,10 +121,10 @@ export function Lanes({
                 />
               </div>
             )}
-            {on && (
+            {on && at !== null && (
               <div
                 className="pointer-events-none absolute bottom-0 h-4 w-px bg-accent"
-                style={{ left: `min(${pct(position)}, 100% - 1px)` }}
+                style={{ left: `min(${pct(at)}, 100% - 1px)` }}
               />
             )}
             {tracks.length > 1 && (
