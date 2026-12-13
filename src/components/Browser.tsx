@@ -1,12 +1,17 @@
 import { useEffect, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
-import { ArrowUp, Folder, FolderOpen } from "lucide-react";
+import { ArrowUp, FileAudio, Folder, FolderOpen } from "lucide-react";
 import { listDir, type Entry } from "../lib/tauri";
 import { fmtSize } from "../lib/format";
 import { cn } from "../lib/cn";
 
 const ROOT_KEY = "nwave.root";
 const DIR_KEY = "nwave.dir";
+
+/** What the file picker offers. Keep in step with AUDIO_EXTS in lib.rs. */
+const AUDIO_EXTS = ["flac", "mp3", "m4a", "aac", "wav", "ogg", "aiff", "aif"];
+/** Both cases: the Linux pickers match `*.wav` literally and would hide `.WAV`. */
+const PICKER_EXTS = AUDIO_EXTS.flatMap((e) => [e, e.toUpperCase()]);
 
 function read(key: string): string | null {
   try {
@@ -31,8 +36,9 @@ interface Props {
 }
 
 /** A plain folder browser: pick a root, walk down, click a file to audition
-    it. The full library browser (coverage, clip/source views) is nsmpl's and
-    comes over later. */
+    it — or open a file directly, which brings its folder with it. The full
+    library browser (coverage, clip/source views) is nsmpl's and comes over
+    later. */
 export function Browser({ loaded, onOpen, onOpenB }: Props) {
   const [root, setRoot] = useState<string | null>(() => read(ROOT_KEY));
   const [dir, setDir] = useState<string | null>(() => read(DIR_KEY) ?? read(ROOT_KEY));
@@ -60,11 +66,33 @@ export function Browser({ loaded, onOpen, onOpenB }: Props) {
   }, [dir]);
 
   async function chooseRoot() {
-    const picked = await open({ directory: true, defaultPath: root ?? undefined });
+    const picked = await open({
+      directory: true,
+      title: "Choose a folder of samples",
+      defaultPath: root ?? undefined,
+    });
     if (typeof picked !== "string") return;
     write(ROOT_KEY, picked);
     setRoot(picked);
     setDir(picked);
+  }
+
+  // The folder picker greys out files on macOS, so a file has its own.
+  async function chooseFile() {
+    const picked = await open({
+      title: "Open an audio file",
+      filters: [{ name: "Audio", extensions: PICKER_EXTS }],
+      defaultPath: dir ?? undefined,
+    });
+    if (typeof picked !== "string") return;
+    const folder = picked.replace(/\/[^/]+$/, "") || "/";
+    // Keep the chosen root when the file is inside it; otherwise move there.
+    if (!root || (folder !== root && !folder.startsWith(`${root.replace(/\/$/, "")}/`))) {
+      write(ROOT_KEY, folder);
+      setRoot(folder);
+    }
+    setDir(folder);
+    onOpen(picked);
   }
 
   const atRoot = !dir || !root || dir === root || !dir.startsWith(root);
@@ -82,6 +110,14 @@ export function Browser({ loaded, onOpen, onOpenB }: Props) {
           <span className="truncate">
             {root ? root.split("/").filter(Boolean).pop() : "Choose a folder…"}
           </span>
+        </button>
+        <button
+          onClick={chooseFile}
+          title="Open file…"
+          aria-label="Open file"
+          className="rounded p-1.5 text-muted hover:bg-surfaceHover hover:text-fg"
+        >
+          <FileAudio size={14} />
         </button>
         <button
           onClick={() => dir && setDir(dir.replace(/\/[^/]+\/?$/, "") || "/")}

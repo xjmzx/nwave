@@ -92,9 +92,9 @@ Monochrome. No edits, no publishing, no keys. Version 0.0.1.
 **Heard by the owner on Linux:** FLAC and AAC play well; loops sound gapless;
 no dropouts over Bluetooth or monitor speakers.
 
-**Not yet reported:** whether the playhead looks smooth (the position moves in
-steps of roughly 43 ms, the output buffer size, and is not smoothed), and the
-A/B switch by ear.
+**Not yet reported on Linux:** whether the playhead looks smooth (the position
+moves in steps of roughly 43 ms, the output buffer size, and is not smoothed),
+and the A/B switch by ear. macOS results are in section 8.
 
 **Known limits**
 
@@ -126,7 +126,8 @@ A/B switch by ear.
 ## 7. Order of work
 
 1. ~~Player-only build, tested on Linux.~~ Done.
-2. **Test the same build on macOS** (section 8).
+2. ~~Test the same build on macOS.~~ Done on built-in speakers, 2026-12-13;
+   audio switching and sleep to be tested a little later (section 8).
 3. First edits: trim to the region, gain, fades — rendered by ffmpeg into slot
    B, compared against A.
 4. Saving a version (where versions live is undecided).
@@ -136,8 +137,65 @@ A/B switch by ear.
 
 ## 8. Testing on macOS
 
-Nothing here has been built on a Mac yet. The point of the test is to find out
-whether the Rust player behaves there as it does on Linux.
+The point of the test is to find out whether the Rust player behaves there as
+it does on Linux. On built-in speakers it does.
+
+### Results, 2026-12-13
+
+MacBook Pro (M1 Pro), macOS 27.2.1, Rust 1.92, built-in speakers at 44.1 kHz.
+It builds and runs with no source changes.
+
+**Measured** (`tests/player_smoke.rs`, release build):
+
+| Check | Result |
+|---|---|
+| Decodes and plays | FLAC 44.1, 48, 96 and 192 kHz, MP3, AAC `.m4a`, WAV, AIFF |
+| Position advances in real time | within about 1% over one second; no drift over 45 s |
+| Loop stays in bounds | yes, over many passes |
+| A/B switch | same point in time, under 0.1 ms, also between 44.1 and 96 kHz |
+| Stops at the end by itself | yes |
+| Decode time | 0.2 s for a 5-minute FLAC; 1.2 s for 13 minutes at 96 kHz |
+| Position step | about 12 ms |
+
+The test needs files of about 1.5 s or more: a shorter one ends during the
+position check and fails it without anything being wrong.
+
+**Heard and seen by the owner:** everything tried passes, with no issues.
+
+- No noticeable latency, no clicks, a smooth playhead, and tight scrubbing on a
+  4:48 FLAC. MP3 and WAV files from a Proton Drive folder open and play.
+- A one-bar loop (2.9 s of an MP3) ran for a few minutes without a fault.
+- A/B switches cleanly back and forth with the same loop running, between
+  several MP3 and WAV files.
+- After system sleep the sound came back within 1–3 s. The power log shows one
+  sleep, of about two minutes. Part of the delay may be the Mac itself waking:
+  the log puts 4 s between the display coming on and the full wake.
+
+**To test a little later** (the owner's call), together, since both come down to
+how the output device is opened and released:
+
+- Audio switching: Bluetooth, AirPlay, headphones, and changing the output
+  device during playback.
+- Sleep: nwave keeping the Mac awake while it is open (below), and sleep and
+  wake again on those other outputs.
+
+**Found on the way**
+
+- The folder picker greys out every file on macOS, which reads as "these files
+  are not supported". There is now an **Open file…** button beside it.
+- nwave holds the output device open from launch, even when paused or empty
+  (section 4), and macOS will not idle-sleep while it does. Releasing the
+  output after some time paused would fix it, at the cost of a slower next
+  play. Not decided.
+- `make dev` decodes very slowly, because the decoder is not optimised in a dev
+  build: 45 s for the 13-minute file above. Use
+  `npm run tauri dev -- --release` to judge loading.
+- A Homebrew `cargo` earlier on the PATH ignores `rust-toolchain.toml`. Put
+  `~/.cargo/bin` first to get the pinned version.
+- The waveform is drawn at true level, so a quiet file is close to a flat line
+  and hard to mark a region on.
+
+### How to run it
 
 ```bash
 make deps
