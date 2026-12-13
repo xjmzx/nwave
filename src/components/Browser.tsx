@@ -5,8 +5,10 @@ import { listDir, type Entry, type Slot } from "../lib/tauri";
 import { fmtSize } from "../lib/format";
 import { cn } from "../lib/cn";
 
-const ROOT_KEY = "nwave.root";
-const DIR_KEY = "nwave.dir";
+/** A and B each remember a folder. A's keys are the ones from before B had its
+    own, so that one carries over. */
+const ROOT_KEYS = ["nwave.root", "nwave.root.b"] as const;
+const DIR_KEYS = ["nwave.dir", "nwave.dir.b"] as const;
 
 /** What the file picker offers. Keep in step with AUDIO_EXTS in lib.rs. */
 const AUDIO_EXTS = ["flac", "mp3", "m4a", "aac", "wav", "ogg", "aiff", "aif"];
@@ -28,6 +30,17 @@ function write(key: string, v: string) {
   }
 }
 
+/** Where one slot's browsing has got to: a chosen folder, and the one open
+    inside it. */
+interface Place {
+  root: string | null;
+  dir: string | null;
+}
+const recall = (slot: Slot): Place => {
+  const root = read(ROOT_KEYS[slot]);
+  return { root, dir: read(DIR_KEYS[slot]) ?? root };
+};
+
 interface Props {
   /** Paths loaded in A and B, to mark their rows. */
   loaded: [string | null, string | null];
@@ -39,13 +52,25 @@ interface Props {
     library browser (coverage, clip/source views) is nsmpl's and comes over
     later. */
 export function Browser({ loaded, onOpen }: Props) {
-  const [root, setRoot] = useState<string | null>(() => read(ROOT_KEY));
-  const [dir, setDir] = useState<string | null>(() => read(DIR_KEY) ?? read(ROOT_KEY));
+  const [places, setPlaces] = useState<[Place, Place]>(() => [recall(0), recall(1)]);
   const [entries, setEntries] = useState<Entry[]>([]);
   const [error, setError] = useState<string | null>(null);
   /** Where a click on a file, or Open file, puts it. */
   const [target, setTarget] = useState<Slot>(0);
   const other: Slot = target ? 0 : 1;
+  const { root, dir } = places[target];
+  const go = (slot: Slot, to: Partial<Place>) =>
+    setPlaces(([a, b]) => (slot ? [a, { ...b, ...to }] : [{ ...a, ...to }, b]));
+  const setDir = (d: string) => go(target, { dir: d });
+
+  /** Choose a slot, and go to its folder. Until it has one, stay here. */
+  function choose(slot: Slot) {
+    if (!places[slot].root && root) {
+      write(ROOT_KEYS[slot], root);
+      go(slot, places[target]);
+    }
+    setTarget(slot);
+  }
 
   useEffect(() => {
     if (!dir) return;
@@ -55,7 +80,7 @@ export function Browser({ loaded, onOpen }: Props) {
         if (stale) return;
         setEntries(e);
         setError(null);
-        write(DIR_KEY, dir);
+        write(DIR_KEYS[target], dir);
       })
       .catch((e) => {
         if (stale) return;
@@ -65,7 +90,7 @@ export function Browser({ loaded, onOpen }: Props) {
     return () => {
       stale = true;
     };
-  }, [dir]);
+  }, [dir, target]);
 
   async function chooseRoot() {
     const picked = await open({
@@ -74,9 +99,8 @@ export function Browser({ loaded, onOpen }: Props) {
       defaultPath: root ?? undefined,
     });
     if (typeof picked !== "string") return;
-    write(ROOT_KEY, picked);
-    setRoot(picked);
-    setDir(picked);
+    write(ROOT_KEYS[target], picked);
+    go(target, { root: picked, dir: picked });
   }
 
   // The folder picker greys out files on macOS, so a file has its own.
@@ -90,10 +114,11 @@ export function Browser({ loaded, onOpen }: Props) {
     const folder = picked.replace(/\/[^/]+$/, "") || "/";
     // Keep the chosen root when the file is inside it; otherwise move there.
     if (!root || (folder !== root && !folder.startsWith(`${root.replace(/\/$/, "")}/`))) {
-      write(ROOT_KEY, folder);
-      setRoot(folder);
+      write(ROOT_KEYS[target], folder);
+      go(target, { root: folder, dir: folder });
+    } else {
+      setDir(folder);
     }
-    setDir(folder);
     onOpen(target, picked);
   }
 
@@ -135,10 +160,10 @@ export function Browser({ loaded, onOpen }: Props) {
         {([0, 1] as const).map((slot) => (
           <button
             key={slot}
-            onClick={() => setTarget(slot)}
+            onClick={() => choose(slot)}
             aria-pressed={target === slot}
             aria-label={`Load into ${"AB"[slot]}`}
-            title={`Click a file to load it into ${"AB"[slot]}; the other one stays as it is`}
+            title={`Click a file to load it into ${"AB"[slot]}; the other one stays as it is. Each remembers its folder`}
             className={cn(
               "h-6 w-7 rounded font-semibold",
               target === slot ? "bg-fg text-bg" : "bg-surface hover:bg-surfaceHover hover:text-fg",

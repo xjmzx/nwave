@@ -92,7 +92,8 @@ thick part. The bright line is playing.
 | Back to the whole | the × beside the region's times |
 | Resize it | drag either edge; playback carries on |
 | Move it | drag its bar, in the ruler or on a line; or the left / right arrows, one small ruler mark at a time |
-| Cue | the cue button or Home: to the beginning, leaving the loop on. With A and B loaded, both play together from there; with one, it plays on if it was playing |
+| Cue | the cue button or Home: to the beginning, leaving the loop on. Plays on if it was playing; if not, waits there for play. With A and B loaded, both are heard |
+| Stop | the stop button: to the start of a marked loop, or the beginning if there is none. Already stopped, to the beginning |
 | Cross-fade | the slider between the A and B buttons; at either end only one is heard |
 | Hear only A or B | click its line or its button, or Tab |
 | Zoom | scroll, around the cursor; Z or the magnifier fits the loop, and again shows everything |
@@ -102,6 +103,9 @@ thick part. The bright line is playing.
   sample, each runs to its own end.
 - **A and B load separately**, from any folder, in either order. Loading one
   never changes the other, nor which is heard.
+- **Each remembers its folder**, across restarts too: choosing A or B in the
+  browser goes to where that one was last browsed. The samples themselves are
+  not loaded again.
 - With both loaded, a new sample is a comparison: the loop, the place and the
   transport carry on. If it is too short for that place it starts at the loop's
   start, or failing that the beginning.
@@ -126,10 +130,11 @@ thick part. The bright line is playing.
 **Scope, from the owner.** nwave stays small. nsmpl showed how hard a full DJ
 tool is, and this is not one. The case to build for is two samples that are
 already loops at the same set tempo, say two 4/4 loops at 100 BPM: load them and
-they are ready. Both follow one loop, the first one's, and cue plays both. No
+they are ready. Both follow one loop, the first one's, and cue brings in both. No
 loop of its own for B, no tempo matching, no stretching.
 
-**Built: cue plays both, and a cross-fade.**
+**Built: cue brings in both, and a cross-fade.** Cue never starts playback by
+itself (owner, 2026-12-13): only play does.
 
 - One voice reads both samples from one position, so they cannot drift apart.
   Each end of the fade is that sample alone; a switch is a quick fade (about
