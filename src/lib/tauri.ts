@@ -15,6 +15,15 @@ export interface Loaded {
   peaks: number[];
 }
 
+/** Peaks for part of a sample, on whole frames. */
+export interface Detail {
+  start: number;
+  end: number;
+  /** One pair per frame: the samples themselves. */
+  exact: boolean;
+  peaks: number[];
+}
+
 export type Slot = 0 | 1;
 
 export interface Status {
@@ -30,6 +39,8 @@ export interface Status {
 export const listDir = (dir: string) => invoke<Entry[]>("list_dir", { dir });
 export const audioLoad = (slot: Slot, path: string) =>
   invoke<Loaded>("audio_load", { slot, path });
+export const audioPeaks = (slot: Slot, start: number, end: number, n: number) =>
+  invoke<Detail>("audio_peaks", { slot, start, end, n });
 export const audioPlay = () => invoke<void>("audio_play");
 export const audioPause = () => invoke<void>("audio_pause");
 export const audioSeek = (secs: number) => invoke<void>("audio_seek", { secs });

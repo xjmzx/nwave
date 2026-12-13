@@ -49,13 +49,24 @@ impl Buffer {
     /// `n` (min, max) pairs across the whole file, channels mixed to mono —
     /// what a waveform overview draws. Returned flat: min0, max0, min1, …
     pub fn peaks(&self, n: usize) -> Vec<f32> {
-        let frames = self.frames() as usize;
+        self.peaks_between(0, self.frames() as usize, n)
+    }
+
+    /// As `peaks`, over frames `from..to` only. Asking for as many pairs as
+    /// there are frames, or more, gives one pair per frame.
+    pub fn peaks_between(&self, from: usize, to: usize, n: usize) -> Vec<f32> {
+        let to = to.min(self.frames() as usize);
+        let from = from.min(to);
+        let frames = to - from;
+        if frames == 0 {
+            return Vec::new();
+        }
         let ch = self.channels as usize;
-        let n = n.min(frames).max(1);
+        let n = n.clamp(1, frames);
         let mut out = Vec::with_capacity(n * 2);
         for i in 0..n {
-            let a = i * frames / n;
-            let b = (((i + 1) * frames) / n).max(a + 1).min(frames);
+            let a = from + i * frames / n;
+            let b = from + (i + 1) * frames / n;
             let (mut lo, mut hi) = (f32::MAX, f32::MIN);
             for f in a..b {
                 let mut s = 0.0;
@@ -348,8 +359,32 @@ impl Player {
             return Ok(());
         }
         let t = Self::position(&g);
+        // A shorter sample may have nothing at this point. Refuse and play on:
+        // switching would run straight off its end and stop. Sitting at the
+        // end of the current one is fine, both are simply finished.
+        let dur = |i: usize| g.slots[i].as_ref().map_or(0.0, Buffer::duration);
+        let lands = match g.loop_secs {
+            Some((start, _)) if t >= dur(slot) => start,
+            _ => t,
+        };
+        if lands >= dur(slot) && t < dur(g.active) {
+            return Err(format!(
+                "{} is shorter and has nothing at this point",
+                ["A", "B"][slot]
+            ));
+        }
         g.active = slot;
         self.start_voice(&mut g, t)
+    }
+
+    /// The buffer in `slot`; cheap, the samples are shared.
+    pub fn buffer(&self, slot: usize) -> Result<Buffer, String> {
+        let g = self.inner.lock().map_err(|e| e.to_string())?;
+        g.slots
+            .get(slot)
+            .cloned()
+            .flatten()
+            .ok_or_else(|| "nothing loaded there".into())
     }
 
     pub fn play(&self) -> Result<(), String> {
@@ -491,4 +526,52 @@ fn spawn_output(rx: mpsc::Receiver<BufSource>) {
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `secs` seconds of mono at 1 kHz, each sample its own index / 10,000.
+    fn ramp(secs: usize) -> Buffer {
+        Buffer {
+            samples: Arc::new((0..secs * 1000).map(|i| i as f32 / 10_000.0).collect()),
+            channels: 1,
+            rate: 1000,
+        }
+    }
+
+    #[test]
+    fn peaks_of_a_range() {
+        let b = ramp(1);
+        // Four frames in two pairs: each pair is the extremes of two.
+        assert_eq!(b.peaks_between(100, 104, 2), [0.01, 0.0101, 0.0102, 0.0103]);
+        // More pairs than frames: one per frame, low and high the same.
+        assert_eq!(b.peaks_between(10, 12, 50), [0.001, 0.001, 0.0011, 0.0011]);
+        // Past the end is cut short, and an empty range is empty.
+        assert_eq!(b.peaks_between(999, 5000, 9).len(), 2);
+        assert!(b.peaks_between(5000, 6000, 9).is_empty());
+        assert_eq!(b.peaks(10), b.peaks_between(0, 1000, 10));
+    }
+
+    #[test]
+    fn switching_to_a_shorter_sample() {
+        let p = Player::new();
+        p.load(0, ramp(10)).unwrap();
+        p.load(1, ramp(5)).unwrap();
+        let at = |secs: f64, region: Option<(f64, f64)>| {
+            p.select(0).unwrap();
+            p.set_loop(region).unwrap();
+            p.seek(secs).unwrap();
+            let ok = p.select(1).is_ok();
+            assert_eq!(p.status().unwrap().slot, ok as usize);
+            p.seek(0.0).unwrap();
+            ok
+        };
+        assert!(at(2.0, None));
+        assert!(!at(7.0, None), "nothing there");
+        assert!(at(7.0, Some((4.0, 8.0))), "wraps to the loop's start");
+        assert!(!at(7.0, Some((6.0, 8.0))), "loop wholly past the end");
+        assert!(at(10.0, None), "both finished");
+    }
 }

@@ -91,6 +91,43 @@ async fn audio_load(
     Ok(loaded)
 }
 
+#[derive(Serialize)]
+struct Detail {
+    /// Seconds actually covered, on whole frames.
+    start: f64,
+    end: f64,
+    /// One pair per frame: the samples themselves.
+    exact: bool,
+    peaks: Vec<f32>,
+}
+
+/// Peaks for part of a slot, so a zoomed view shows detail the overview does
+/// not hold. At most `n` pairs.
+#[tauri::command]
+async fn audio_peaks(
+    player: State<'_, Player>,
+    slot: usize,
+    start: f64,
+    end: f64,
+    n: usize,
+) -> Result<Detail, String> {
+    let buf = player.buffer(slot)?;
+    let n = n.min(20_000);
+    tauri::async_runtime::spawn_blocking(move || {
+        let rate = buf.rate() as f64;
+        let from = ((start.max(0.0) * rate).floor() as u64).min(buf.frames());
+        let to = ((end.max(0.0) * rate).ceil() as u64).clamp(from, buf.frames());
+        Detail {
+            start: from as f64 / rate,
+            end: to as f64 / rate,
+            exact: to - from <= n as u64,
+            peaks: buf.peaks_between(from as usize, to as usize, n),
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 fn audio_play(player: State<Player>) -> Result<(), String> {
     player.play()
@@ -139,6 +176,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             list_dir,
             audio_load,
+            audio_peaks,
             audio_play,
             audio_pause,
             audio_seek,

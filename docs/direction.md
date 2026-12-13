@@ -17,6 +17,9 @@ shorter, current picture.
 
 ## 2. Decided by the owner
 
+- **2026-12-13: a minimal player for now.** Edits, keys and publishing are
+  parked, not dropped. Work goes into handling loops and moving between A and B
+  (section 4a). What follows still holds for when they are picked up again.
 - **A new app, not a rework of nsmpl.** nsmpl stays installed and working; it
   is a parts bin (section 6).
 - **The feature list is a direction, not a specification.** Trim, cut, fades,
@@ -72,6 +75,36 @@ through it.
 not treat it as make or break. If another way of marking regions and seeing
 edits turns out better — especially on a small screen — it can replace it.
 
+## 4a. Loops, zoom and the A/B lines (2026-12-13)
+
+One waveform is on screen: the sample being heard. Under it, one thin line per
+loaded sample on the same time scale, always whole length, with the loop as its
+thick part. The bright line is playing.
+
+| To | Do |
+|---|---|
+| Draw a loop | drag across the waveform |
+| Resize it | drag either edge; playback carries on |
+| Move it | drag its bar, in the ruler or on a line; or the left / right arrows, one small ruler mark at a time |
+| Go to the beginning | the cue button or Home; keeps playing if it was, and leaves the loop on |
+| Switch A/B | click the other line, the A/B buttons, or Tab |
+| Zoom | scroll, around the cursor; Z or the magnifier fits the loop, and again shows everything |
+| Move along when zoomed | Shift+scroll, scroll sideways, drag the ruler, or click the playing line |
+
+- **A and B share one loop**, at the same times in both.
+- The time scale is the longer of the two, so switching moves nothing on screen.
+- **A ruler gives the granularity.** Its steps go from minutes down to a tenth
+  of a millisecond, whichever fit.
+- **Zoom redraws from the samples** (`audio_peaks`), at the same density as the
+  overview. Closer than one sample a pixel it draws the samples themselves,
+  joined, down to 100 across the window. The overview stands in, blocky, for
+  the moment until the detail arrives.
+- The playhead is smoothed between the player's reports (`src/lib/clock.ts`),
+  which matters once zoomed in. When it leaves a zoomed view the page turns,
+  unless the view is under half a second.
+- Switching to a sample too short to have anything at this point is refused,
+  with a message, and playback carries on. It used to run off the end and stop.
+
 ## 5. State on 2026-10-06
 
 Player only: folder browser, one waveform (click to seek, drag to mark a
@@ -98,7 +131,7 @@ position counts samples handed to the output and does not allow for the delay
 after that, so on Bluetooth the playhead can run ahead of the sound.
 
 **Not yet reported on Linux:** whether the playhead looks smooth (the position
-moves in steps of roughly 43 ms, the output buffer size, and is not smoothed).
+moves in steps of roughly 43 ms, the output buffer size; smoothed since 4a).
 macOS results are in section 8.
 
 **Known limits**
@@ -129,6 +162,9 @@ macOS results are in section 8.
 | Upload to nostr.build (NIP-96) | `uploadToNip96` | Dropped; ndisc has a working Blossom uploader to copy if uploads are wanted. |
 
 ## 7. Order of work
+
+Steps 3 to 7 are parked (section 2). The loop, zoom and A/B work of section 4a
+came in between.
 
 1. ~~Player-only build, tested on Linux.~~ Done.
 2. ~~Test the same build on macOS.~~ Done on built-in speakers, 2026-12-13;
@@ -200,7 +236,7 @@ how the output device is opened and released:
   `~/.cargo/bin` first to get the pinned version.
 - The waveform was drawn at true level, so a quiet file was close to a flat line
   and hard to mark a region on. Fixed the same day: the drawing is magnified to
-  fill the height, up to 32 times, and says so ("view ×4.2"). The sound is
+  fill the height, up to 32 times, and says so ("level ×4.2"). The sound is
   untouched. A and B share one scale, so a level difference between them shows.
 
 ### How to run it
@@ -244,4 +280,3 @@ are the owner's to decide.
 - What the small-screen layout is, and whether mobile is the same codebase.
 - Whether nplay should move to this in-memory approach for short files, or
   keep streaming; and how the two apps share player code if both go mobile.
-- Smoothing the playhead between position updates.

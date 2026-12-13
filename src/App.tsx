@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getVersion } from "@tauri-apps/api/app";
-import { Pause, Play, Repeat, Square, Volume2 } from "lucide-react";
+import { Pause, Play, Repeat, SkipBack, Square, Volume2, ZoomIn, ZoomOut } from "lucide-react";
 import { Browser } from "./components/Browser";
-import { viewScale, Waveform } from "./components/Waveform";
+import { Lanes } from "./components/Lanes";
+import { levelScale, Waveform } from "./components/Waveform";
 import {
   audioLoad,
   audioPause,
@@ -16,7 +17,9 @@ import {
   type Slot,
   type Status,
 } from "./lib/tauri";
+import { makeClock } from "./lib/clock";
 import { fmtTime } from "./lib/format";
+import { rulerStep, slide, type Span } from "./lib/view";
 import { cn } from "./lib/cn";
 
 interface Sample extends Loaded {
@@ -40,7 +43,9 @@ export default function App() {
   const [samples, setSamples] = useState<[Sample | null, Sample | null]>([null, null]);
   const [status, setStatus] = useState<Status>(IDLE);
   /** The marked region. It outlives the loop being switched off. */
-  const [region, setRegion] = useState<[number, number] | null>(null);
+  const [region, setRegion] = useState<Span | null>(null);
+  /** The part of the time scale on screen; null is all of it. */
+  const [view, setView] = useState<Span | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -48,13 +53,15 @@ export default function App() {
     getVersion().then(setVersion).catch(() => {});
   }, []);
 
-  // The player's own counter is the only clock: poll it every frame.
+  // The player's own counter is the only clock: poll it every frame, and
+  // smooth it for drawing.
   useEffect(() => {
     let raf = 0;
     let live = true;
+    const clock = makeClock();
     const tick = () => {
       audioStatus()
-        .then((s) => live && setStatus(s))
+        .then((s) => live && setStatus({ ...s, position: clock(s, performance.now()) }))
         .catch(() => {})
         .finally(() => {
           if (live) raf = requestAnimationFrame(tick);
@@ -68,6 +75,8 @@ export default function App() {
   }, []);
 
   const fail = (e: unknown) => setError(String(e));
+
+  const waveBox = useRef<HTMLDivElement>(null);
 
   // A double-click is two clicks: without this the second one reloads the
   // file the first just started, and playback jumps back to the beginning.
@@ -86,6 +95,7 @@ export default function App() {
       if (slot === 0) {
         setSamples([sample, null]);
         setRegion(null);
+        setView(null);
         await audioPlay();
       } else {
         setSamples((s) => [s[0], sample]);
@@ -98,7 +108,8 @@ export default function App() {
   }, []);
 
   const active = samples[status.slot];
-  const scale = useMemo(() => viewScale(samples.map((s) => s?.peaks)), [samples]);
+  const scale = useMemo(() => levelScale(samples.map((s) => s?.peaks)), [samples]);
+  const total = Math.max(samples[0]?.duration ?? 0, samples[1]?.duration ?? 0);
   const looping = status.looping !== null;
 
   const toggle = useCallback(() => {
@@ -111,7 +122,14 @@ export default function App() {
       .catch(fail);
   };
 
-  const mark = (r: [number, number] | null) => {
+  /** Back to the very beginning, loop or not, playing on if it was playing. */
+  const cue = () => {
+    audioSeek(0)
+      .then(() => setView((v) => v && slide(v, -v[0], total)))
+      .catch(fail);
+  };
+
+  const mark = (r: Span | null) => {
     setRegion(r);
     // Marking a region starts looping it, from its start.
     audioSetLoop(r)
@@ -119,18 +137,59 @@ export default function App() {
       .catch(fail);
   };
 
+  // Resizing or moving the region keeps playing where it is, and leaves the
+  // loop off if it was off.
+  const adjust = (r: Span) => {
+    setRegion(r);
+    if (looping) audioSetLoop(r).catch(fail);
+  };
+
+  const select = (slot: Slot) => {
+    audioSelect(slot)
+      .then(() => setError(null))
+      .catch(fail);
+  };
+
+  /** Fit the region to the window, with a little either side; again for the
+      whole length. */
+  const toggleZoom = () => {
+    if (view) return setView(null);
+    if (!region) return;
+    const pad = (region[1] - region[0]) * 0.08;
+    const next: Span = [Math.max(0, region[0] - pad), Math.min(total, region[1] + pad)];
+    if (next[1] - next[0] < total) setView(next);
+  };
+
   const toggleLoop = () => {
     if (region) audioSetLoop(looping ? null : region).catch(fail);
   };
 
-  // Space plays and pauses, as everywhere.
-  const toggleRef = useRef(toggle);
-  toggleRef.current = toggle;
+  // Space plays and pauses, Home goes to the beginning, Tab switches A/B, Z
+  // zooms to the loop, and the arrows move the loop by one small ruler mark.
+  const keyRef = useRef<(e: KeyboardEvent) => boolean>(() => false);
+  keyRef.current = (e) => {
+    if (e.ctrlKey || e.metaKey || e.altKey) return false;
+    if (e.code === "Space") {
+      toggle();
+    } else if (e.key === "Home" && active) {
+      cue();
+    } else if (e.key === "Tab" && !e.shiftKey && samples[1]) {
+      if (!e.repeat) select(status.slot ? 0 : 1);
+    } else if (e.key.toLowerCase() === "z" && !e.repeat) {
+      toggleZoom();
+    } else if ((e.key === "ArrowLeft" || e.key === "ArrowRight") && region && active) {
+      const { minor } = rulerStep(view ?? [0, total], waveBox.current?.clientWidth ?? 1000);
+      const by = e.key === "ArrowLeft" ? -minor : minor;
+      adjust(slide(region, by, Math.max(active.duration, region[1])));
+    } else {
+      return false;
+    }
+    return true;
+  };
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.code !== "Space" || e.target instanceof HTMLInputElement) return;
-      e.preventDefault();
-      toggleRef.current();
+      if (e.target instanceof HTMLInputElement) return;
+      if (keyRef.current(e)) e.preventDefault();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -167,23 +226,47 @@ export default function App() {
             )}
           </div>
 
-          <div className="min-h-0 flex-1">
+          <div ref={waveBox} className="min-h-0 flex-1">
             <Waveform
-              peaks={active?.peaks ?? null}
+              sample={active}
+              slot={status.slot}
               scale={scale}
-              duration={status.duration}
+              total={total}
+              view={view}
               position={status.position}
+              playing={status.playing}
               region={region}
+              onView={setView}
               onSeek={(t) => audioSeek(t).catch(fail)}
               onRegion={mark}
+              onAdjust={adjust}
             />
           </div>
 
+          <Lanes
+            tracks={([0, 1] as const).flatMap((slot) => {
+              const s = samples[slot];
+              return s ? [{ slot, name: name(s.path), duration: s.duration }] : [];
+            })}
+            active={status.slot}
+            total={total}
+            view={view}
+            position={status.position}
+            region={region}
+            looping={looping}
+            onSelect={select}
+            onAdjust={adjust}
+            onView={setView}
+          />
+
           <div className="flex flex-wrap items-center gap-2 rounded-lg bg-panel p-2">
+            <button className={btn} onClick={cue} disabled={!active} title="Back to the beginning (Home)">
+              <SkipBack size={15} />
+            </button>
             <button className={btn} onClick={toggle} disabled={!active} title="Play / pause (Space)">
               {status.playing ? <Pause size={16} /> : <Play size={16} />}
             </button>
-            <button className={btn} onClick={stop} disabled={!active} title="Stop and return to the start">
+            <button className={btn} onClick={stop} disabled={!active} title={looping ? "Stop and return to the loop's start" : "Stop and return to the beginning"}>
               <Square size={14} />
             </button>
             <button
@@ -193,6 +276,14 @@ export default function App() {
               title={region ? "Loop the marked region" : "Drag across the waveform to mark a region"}
             >
               <Repeat size={15} />
+            </button>
+            <button
+              className={btn}
+              onClick={toggleZoom}
+              disabled={!view && !region}
+              title={view ? "Show the whole length (Z)" : "Zoom to the loop (Z); scroll over the waveform to zoom anywhere"}
+            >
+              {view ? <ZoomOut size={15} /> : <ZoomIn size={15} />}
             </button>
 
             <div className="ml-2 font-mono text-sm tabular-nums">
@@ -214,7 +305,7 @@ export default function App() {
               {([0, 1] as const).map((slot) => (
                 <button
                   key={slot}
-                  onClick={() => audioSelect(slot).catch(fail)}
+                  onClick={() => select(slot)}
                   disabled={!status.loaded[slot]}
                   title={samples[slot] ? name(samples[slot]!.path) : "Empty"}
                   className={cn(
@@ -236,6 +327,8 @@ export default function App() {
                 step={0.01}
                 value={status.volume}
                 onChange={(e) => audioSetVolume(Number(e.target.value)).catch(fail)}
+                // Give the keyboard back, or the arrows keep moving this.
+                onPointerUp={(e) => e.currentTarget.blur()}
                 className="w-24 accent-current"
               />
             </label>
