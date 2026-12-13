@@ -134,7 +134,7 @@ async fn audio_peaks(
     .map_err(|e| e.to_string())
 }
 
-/// Back to the beginning; with both loaded, play them together.
+/// Back to the beginning, playing or not; with both loaded, hear both.
 #[tauri::command]
 fn audio_cue(player: State<Player>) -> Result<(), String> {
     player.cue()

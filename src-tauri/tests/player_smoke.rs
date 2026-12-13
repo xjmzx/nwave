@@ -79,7 +79,7 @@ fn plays_loops_and_switches() {
         assert!(after.playing);
         assert!((after.position - before).abs() < 0.05);
 
-        // Cue plays both from the beginning, held in the same loop.
+        // Cue, while playing, goes on with both, held in the same loop.
         player.set_loop(Some((0.0, z))).unwrap();
         player.cue().unwrap();
         let end = Instant::now() + Duration::from_millis(800);

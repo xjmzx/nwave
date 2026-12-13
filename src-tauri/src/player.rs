@@ -546,8 +546,8 @@ impl Player {
         self.lead(&mut g, 0, mix)
     }
 
-    /// Go to the beginning. With both loaded, play them together from there;
-    /// with one, carry on as it was, playing or not.
+    /// Go to the beginning, playing on if it was playing and waiting there if
+    /// not. With both loaded, both are heard from there.
     pub fn cue(&self) -> Result<(), String> {
         let mut g = self.inner.lock().map_err(|e| e.to_string())?;
         if g.slots.iter().any(Option::is_none) {
@@ -563,9 +563,7 @@ impl Player {
         Self::retire(&mut g);
         g.active = 0;
         self.set_mix_level(mix);
-        self.start_voice(&mut g, 0.0, mix)?;
-        self.global.playing.store(true, Relaxed);
-        Ok(())
+        self.start_voice(&mut g, 0.0, mix)
     }
 
     /// Set the mix with `slot` leading, changing voice only if it has to.
@@ -933,13 +931,17 @@ mod tests {
         p.cue().unwrap();
         assert_eq!((st().position, st().playing, st().mix), (0.0, false, 0.0));
 
-        // Two: together, A leading, whichever was heard before.
+        // Two: both in the mix, A leading, whichever was heard before. Still
+        // paused, until play; and playing on if it was playing.
         p.load(1, ramp(4)).unwrap();
         p.select(1).unwrap();
         assert_eq!((st().slot, st().mix), (1, 1.0));
         p.cue().unwrap();
-        assert_eq!((st().slot, st().mix, st().playing), (0, 0.5, true));
+        assert_eq!((st().slot, st().mix, st().playing), (0, 0.5, false));
         assert_eq!(st().duration, 10.0);
+        p.play().unwrap();
+        p.cue().unwrap();
+        assert!(st().playing);
         p.pause();
 
         // A mix already chosen is kept; the ends are one sample alone.

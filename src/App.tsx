@@ -138,18 +138,22 @@ export default function App() {
     (status.playing ? audioPause() : audioPlay()).catch(fail);
   }, [status.playing]);
 
+  /** Bring the beginning into a zoomed view. */
+  const showStart = () => setView((v) => v && slide(v, -v[0], total));
+
+  /** Stop at the loop's start; already stopped, go to the very beginning. */
   const stop = () => {
+    const to = status.playing && looping && region ? region[0] : 0;
     audioPause()
-      .then(() => audioSeek(looping && region ? region[0] : 0))
+      .then(() => audioSeek(to))
+      .then(() => to === 0 && showStart())
       .catch(fail);
   };
 
-  /** Back to the very beginning, loop or not. Two samples play together from
-      there; one plays on if it was playing. */
+  /** Back to the very beginning, loop or not, playing on only if it was
+      playing. With two samples loaded, both are heard from there. */
   const cue = () => {
-    audioCue()
-      .then(() => setView((v) => v && slide(v, -v[0], total)))
-      .catch(fail);
+    audioCue().then(showStart).catch(fail);
   };
 
   const mark = (r: Span | null) => {
@@ -297,13 +301,13 @@ export default function App() {
           />
 
           <div className="flex flex-wrap items-center gap-2 rounded-lg bg-panel p-2">
-            <button className={btn} onClick={cue} disabled={!active} title={two ? "Cue: play A and B together from the beginning (Home)" : "Back to the beginning (Home)"}>
+            <button className={btn} onClick={cue} disabled={!active} title={two ? "Cue: back to the beginning, with both A and B heard (Home)" : "Back to the beginning (Home)"}>
               <SkipBack size={15} />
             </button>
             <button className={btn} onClick={toggle} disabled={!active} title="Play / pause (Space)">
               {status.playing ? <Pause size={16} /> : <Play size={16} />}
             </button>
-            <button className={btn} onClick={stop} disabled={!active} title={looping ? "Stop and return to the loop's start" : "Stop and return to the beginning"}>
+            <button className={btn} onClick={stop} disabled={!active} title={status.playing && looping && region ? "Stop and return to the loop's start; again for the beginning" : "Stop and return to the beginning"}>
               <Square size={14} />
             </button>
             <button
