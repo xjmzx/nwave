@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from "react";
 
 interface Props {
   peaks: number[] | null;
+  /** Vertical magnification, from `viewScale`. Drawing only. */
+  scale: number;
   duration: number;
   position: number;
   region: [number, number] | null;
@@ -17,10 +19,22 @@ function token(name: string, alpha = 1): string {
   return `rgb(${v} / ${alpha})`;
 }
 
+/** Most a quiet file is magnified, so near-silence still looks like it. */
+const MAX_SCALE = 32;
+
+/** How far to magnify the drawing so the loudest of these fills the height.
+    Taken over A and B together: scaled one by one, a level difference between
+    them would not show. Never below 1. */
+export function viewScale(all: (number[] | null | undefined)[]): number {
+  let top = 0;
+  for (const peaks of all) for (const v of peaks ?? []) top = Math.max(top, Math.abs(v));
+  return top > 0 ? Math.min(MAX_SCALE, Math.max(1, 1 / top)) : 1;
+}
+
 /** The whole sample as an overview: click to move the playhead, drag to mark
     a region. Drawn from peaks the backend computed — no audio passes through
     the webview. */
-export function Waveform({ peaks, duration, position, region, onSeek, onRegion }: Props) {
+export function Waveform({ peaks, scale, duration, position, region, onSeek, onRegion }: Props) {
   const wrap = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const [size, setSize] = useState({ w: 0, h: 0 });
@@ -72,8 +86,8 @@ export function Waveform({ peaks, duration, position, region, onSeek, onRegion }
           lo = Math.min(lo, peaks[i * 2]);
           hi = Math.max(hi, peaks[i * 2 + 1]);
         }
-        const top = mid - hi * mid * 0.95;
-        const bottom = mid - lo * mid * 0.95;
+        const top = mid - hi * scale * mid * 0.95;
+        const bottom = mid - lo * scale * mid * 0.95;
         g.fillStyle = px < played ? token("--c-fg") : token("--c-muted");
         g.fillRect(px, top, 1, Math.max(1, bottom - top));
       }
@@ -88,7 +102,7 @@ export function Waveform({ peaks, duration, position, region, onSeek, onRegion }
       g.fillStyle = token("--c-accent");
       g.fillRect(Math.min(size.w - 1, x(position)), 0, 1, size.h);
     }
-  }, [peaks, duration, position, shown, size]);
+  }, [peaks, scale, duration, position, shown, size]);
 
   function secsAt(clientX: number): number {
     const r = wrap.current!.getBoundingClientRect();
@@ -127,6 +141,11 @@ export function Waveform({ peaks, duration, position, region, onSeek, onRegion }
       }}
     >
       <canvas ref={canvas} className="absolute inset-0 h-full w-full" />
+      {peaks && scale >= 1.1 && (
+        <span className="pointer-events-none absolute right-2 top-1.5 text-xs tabular-nums text-muted">
+          view ×{scale.toFixed(1)}
+        </span>
+      )}
       {!peaks && (
         <div className="absolute inset-0 flex items-center justify-center text-sm text-muted">
           Choose a file on the left.

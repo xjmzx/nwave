@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getVersion } from "@tauri-apps/api/app";
 import { Pause, Play, Repeat, Square, Volume2 } from "lucide-react";
 import { Browser } from "./components/Browser";
-import { Waveform } from "./components/Waveform";
+import { viewScale, Waveform } from "./components/Waveform";
 import {
   audioLoad,
   audioPause,
@@ -98,6 +98,7 @@ export default function App() {
   }, []);
 
   const active = samples[status.slot];
+  const scale = useMemo(() => viewScale(samples.map((s) => s?.peaks)), [samples]);
   const looping = status.looping !== null;
 
   const toggle = useCallback(() => {
@@ -169,6 +170,7 @@ export default function App() {
           <div className="min-h-0 flex-1">
             <Waveform
               peaks={active?.peaks ?? null}
+              scale={scale}
               duration={status.duration}
               position={status.position}
               region={region}

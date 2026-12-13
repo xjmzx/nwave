@@ -27,3 +27,11 @@ rodio = { version = "0.19", default-features = false, features = ["symphonia-all
 # needs it: opening one panicked inside rodio at "Seek errors should not occur
 # during initialization".
 symphonia = { version = "0.5", default-features = false, features = ["all"] }
+
+# Dev builds are optimised too: dependencies fully (they compile once), nwave
+# itself lightly. Otherwise decoding a long file takes half a minute.
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3

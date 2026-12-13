@@ -92,9 +92,14 @@ Monochrome. No edits, no publishing, no keys. Version 0.0.1.
 **Heard by the owner on Linux:** FLAC and AAC play well; loops sound gapless;
 no dropouts over Bluetooth or monitor speakers.
 
+**Heard again on Linux, 2026-12-13:** looping and A/B switching, no issues.
+A Bluetooth speaker was a little laggier than the HDMI output, as expected. The
+position counts samples handed to the output and does not allow for the delay
+after that, so on Bluetooth the playhead can run ahead of the sound.
+
 **Not yet reported on Linux:** whether the playhead looks smooth (the position
-moves in steps of roughly 43 ms, the output buffer size, and is not smoothed),
-and the A/B switch by ear. macOS results are in section 8.
+moves in steps of roughly 43 ms, the output buffer size, and is not smoothed).
+macOS results are in section 8.
 
 **Known limits**
 
@@ -187,13 +192,16 @@ how the output device is opened and released:
   (section 4), and macOS will not idle-sleep while it does. Releasing the
   output after some time paused would fix it, at the cost of a slower next
   play. Not decided.
-- `make dev` decodes very slowly, because the decoder is not optimised in a dev
-  build: 45 s for the 13-minute file above. Use
-  `npm run tauri dev -- --release` to judge loading.
+- `make dev` decoded very slowly, because the decoder was not optimised in a dev
+  build: 45 s for the 13-minute file above. Fixed the same day: dev builds are
+  now optimised (`Cargo.toml`). On Linux a 20-minute FLAC went from 30 s to
+  1.3 s. The first dev build after this change takes longer, once.
 - A Homebrew `cargo` earlier on the PATH ignores `rust-toolchain.toml`. Put
   `~/.cargo/bin` first to get the pinned version.
-- The waveform is drawn at true level, so a quiet file is close to a flat line
-  and hard to mark a region on.
+- The waveform was drawn at true level, so a quiet file was close to a flat line
+  and hard to mark a region on. Fixed the same day: the drawing is magnified to
+  fill the height, up to 32 times, and says so ("view ×4.2"). The sound is
+  untouched. A and B share one scale, so a level difference between them shows.
 
 ### How to run it
 
