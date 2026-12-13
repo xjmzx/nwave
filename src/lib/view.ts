@@ -1,6 +1,10 @@
 /** A stretch of time, in seconds. */
 export type Span = [number, number];
 
+/** Loop the whole sample. The player cuts a loop short at the end of what it is
+    playing, so one far-off end suits A and B alike, whatever their lengths. */
+export const WHOLE: Span = [0, 1e6];
+
 /** Ruler steps in seconds, each with how many small marks it divides into. */
 const STEPS: [number, number][] = [
   [0.0001, 5], [0.0002, 4], [0.0005, 5],

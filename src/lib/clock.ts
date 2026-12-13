@@ -13,7 +13,9 @@ export function makeClock(): (s: Status, now: number) => number {
   let step = 0;
   let at = 0;
   return (s, now) => {
-    const loop = s.looping;
+    // As the player does: a loop ends with the sample, if not before.
+    const end = s.looping ? Math.min(s.looping[1], s.duration) : 0;
+    const loop = s.looping && end > s.looping[0] ? [s.looping[0], end] : null;
     if (s.position !== last) {
       let d = s.position - last;
       if (d < 0 && loop) d += loop[1] - loop[0];

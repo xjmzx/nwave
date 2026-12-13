@@ -19,7 +19,7 @@ import {
 } from "./lib/tauri";
 import { makeClock } from "./lib/clock";
 import { fmtTime } from "./lib/format";
-import { rulerStep, slide, type Span } from "./lib/view";
+import { rulerStep, slide, WHOLE, type Span } from "./lib/view";
 import { cn } from "./lib/cn";
 
 interface Sample extends Loaded {
@@ -42,7 +42,8 @@ export default function App() {
   const [version, setVersion] = useState("");
   const [samples, setSamples] = useState<[Sample | null, Sample | null]>([null, null]);
   const [status, setStatus] = useState<Status>(IDLE);
-  /** The marked region. It outlives the loop being switched off. */
+  /** The marked region. It outlives the loop being switched off. With none, the
+      loop is the whole sample. */
   const [region, setRegion] = useState<Span | null>(null);
   /** The part of the time scale on screen; null is all of it. */
   const [view, setView] = useState<Span | null>(null);
@@ -77,6 +78,8 @@ export default function App() {
   const fail = (e: unknown) => setError(String(e));
 
   const waveBox = useRef<HTMLDivElement>(null);
+  /** What the player is doing now, for `load` to carry over. */
+  const now = useRef({ looping: false, playing: false });
 
   // A double-click is two clicks: without this the second one reloads the
   // file the first just started, and playback jumps back to the beginning.
@@ -84,11 +87,13 @@ export default function App() {
 
   const load = useCallback(async (slot: Slot, path: string) => {
     const key = `${slot}:${path}`;
-    const now = performance.now();
-    if (lastLoad.current.key === key && now - lastLoad.current.at < 700) return;
-    lastLoad.current = { key, at: now };
+    const at = performance.now();
+    if (lastLoad.current.key === key && at - lastLoad.current.at < 700) return;
+    lastLoad.current = { key, at };
     setBusy(name(path));
     setError(null);
+    // Read first: loading stops the player and clears its loop.
+    const before = now.current;
     try {
       const info = await audioLoad(slot, path);
       const sample = { ...info, path };
@@ -96,7 +101,10 @@ export default function App() {
         setSamples([sample, null]);
         setRegion(null);
         setView(null);
-        await audioPlay();
+        // Left on, the loop stays on: the whole of the new sample.
+        if (before.looping) await audioSetLoop(WHOLE);
+        // Play on if it was playing; from paused or stopped, load and wait.
+        if (before.playing) await audioPlay();
       } else {
         setSamples((s) => [s[0], sample]);
       }
@@ -111,6 +119,7 @@ export default function App() {
   const scale = useMemo(() => levelScale(samples.map((s) => s?.peaks)), [samples]);
   const total = Math.max(samples[0]?.duration ?? 0, samples[1]?.duration ?? 0);
   const looping = status.looping !== null;
+  now.current = { looping, playing: status.playing };
 
   const toggle = useCallback(() => {
     (status.playing ? audioPause() : audioPlay()).catch(fail);
@@ -131,8 +140,9 @@ export default function App() {
 
   const mark = (r: Span | null) => {
     setRegion(r);
-    // Marking a region starts looping it, from its start.
-    audioSetLoop(r)
+    // Marking a region starts looping it, from its start. Clearing it leaves
+    // a running loop on, over the whole sample.
+    audioSetLoop(r ?? (looping ? WHOLE : null))
       .then(() => (r ? audioSeek(r[0]) : undefined))
       .catch(fail);
   };
@@ -161,11 +171,11 @@ export default function App() {
   };
 
   const toggleLoop = () => {
-    if (region) audioSetLoop(looping ? null : region).catch(fail);
+    audioSetLoop(looping ? null : (region ?? WHOLE)).catch(fail);
   };
 
-  // Space plays and pauses, Home goes to the beginning, Tab switches A/B, Z
-  // zooms to the loop, and the arrows move the loop by one small ruler mark.
+  // Space plays and pauses, Home goes to the beginning, L loops, Tab switches A/B,
+  // Z zooms to the loop, and the arrows move the loop by one small ruler mark.
   const keyRef = useRef<(e: KeyboardEvent) => boolean>(() => false);
   keyRef.current = (e) => {
     if (e.ctrlKey || e.metaKey || e.altKey) return false;
@@ -175,6 +185,8 @@ export default function App() {
       cue();
     } else if (e.key === "Tab" && !e.shiftKey && samples[1]) {
       if (!e.repeat) select(status.slot ? 0 : 1);
+    } else if (e.key.toLowerCase() === "l" && active) {
+      if (!e.repeat) toggleLoop();
     } else if (e.key.toLowerCase() === "z" && !e.repeat) {
       toggleZoom();
     } else if ((e.key === "ArrowLeft" || e.key === "ArrowRight") && region && active) {
@@ -272,8 +284,8 @@ export default function App() {
             <button
               className={cn(btn, looping && "bg-fg text-bg hover:bg-fg")}
               onClick={toggleLoop}
-              disabled={!region}
-              title={region ? "Loop the marked region" : "Drag across the waveform to mark a region"}
+              disabled={!active}
+              title={`${looping ? "Stop looping" : "Loop"} ${region ? "the marked region" : "the whole sample"} (L)`}
             >
               <Repeat size={15} />
             </button>

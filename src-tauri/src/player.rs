@@ -555,6 +555,33 @@ mod tests {
     }
 
     #[test]
+    fn a_loop_past_the_end_is_the_whole_sample() {
+        let buf = ramp(1);
+        let voice = Arc::new(Voice {
+            alive: AtomicBool::new(true),
+            pos: AtomicU64::new(998),
+            loop_on: AtomicBool::new(false),
+            loop_start: AtomicU64::new(0),
+            loop_end: AtomicU64::new(0),
+        });
+        apply_loop(&voice, &buf, Some((0.0, 1e6)));
+        let mut src = BufSource {
+            buf,
+            voice,
+            global: Arc::new(Global {
+                playing: AtomicBool::new(true),
+                volume: AtomicU32::new(1.0f32.to_bits()),
+            }),
+            chan: 0,
+            cur: None,
+        };
+        // Last frame, then straight to the first: nothing lost or added.
+        let got: Vec<f32> = src.by_ref().take(4).collect();
+        assert_eq!(got, [0.0998, 0.0999, 0.0, 0.0001]);
+        assert!(src.global.playing.load(Relaxed));
+    }
+
+    #[test]
     fn switching_to_a_shorter_sample() {
         let p = Player::new();
         p.load(0, ramp(10)).unwrap();

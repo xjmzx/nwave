@@ -83,7 +83,9 @@ thick part. The bright line is playing.
 
 | To | Do |
 |---|---|
-| Draw a loop | drag across the waveform |
+| Loop the whole sample | the loop button or L, with nothing marked |
+| Loop a part | drag across the waveform; L turns it off and on |
+| Back to the whole | the × beside the region's times |
 | Resize it | drag either edge; playback carries on |
 | Move it | drag its bar, in the ruler or on a line; or the left / right arrows, one small ruler mark at a time |
 | Go to the beginning | the cue button or Home; keeps playing if it was, and leaves the loop on |
@@ -91,7 +93,11 @@ thick part. The bright line is playing.
 | Zoom | scroll, around the cursor; Z or the magnifier fits the loop, and again shows everything |
 | Move along when zoomed | Shift+scroll, scroll sideways, drag the ruler, or click the playing line |
 
-- **A and B share one loop**, at the same times in both.
+- **A and B share one loop**, at the same times in both. Looping the whole
+  sample, each runs to its own end.
+- Loading another sample plays on if something was playing. From paused or
+  stopped it loads and waits; it used to start by itself.
+- The loop stays on when another sample is loaded, over the whole of it.
 - The time scale is the longer of the two, so switching moves nothing on screen.
 - **A ruler gives the granularity.** Its steps go from minutes down to a tenth
   of a millisecond, whichever fit.

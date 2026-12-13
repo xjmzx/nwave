@@ -36,7 +36,11 @@ export function Lanes({
       {tracks.map(({ slot, name, duration }) => {
         const on = slot === active;
         const bar: Span | null =
-          region && region[0] < duration ? [region[0], Math.min(region[1], duration)] : null;
+          region && region[0] < duration
+            ? [region[0], Math.min(region[1], duration)]
+            : !region && looping
+              ? [0, duration]
+              : null;
         return (
           <div
             key={slot}
@@ -91,9 +95,13 @@ export function Lanes({
             />
             {bar && (
               <div
-                data-loop=""
-                title="Drag to move the loop"
-                className="absolute bottom-0 flex h-4 min-w-1.5 cursor-grab items-end pb-1.5 active:cursor-grabbing"
+                // Nothing to move when it is the whole sample: part of the line.
+                data-loop={region ? "" : undefined}
+                title={region ? "Drag to move the loop" : undefined}
+                className={cn(
+                  "absolute bottom-0 flex h-4 min-w-1.5 items-end pb-1.5",
+                  region && "cursor-grab active:cursor-grabbing",
+                )}
                 style={{ left: pct(bar[0]), width: pct(bar[1] - bar[0]) }}
               >
                 <div
