@@ -33,6 +33,9 @@ fn plays_loops_and_switches() {
         );
         assert!(dur > 0.5, "too short to test");
         let b = buf.clone();
+        // Loading one slot leaves the other alone: empty both for a fresh start.
+        player.unload(0).unwrap();
+        player.unload(1).unwrap();
         player.load(0, buf).unwrap();
         player.load(1, b).unwrap();
 

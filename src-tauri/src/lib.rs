@@ -91,6 +91,12 @@ async fn audio_load(
     Ok(loaded)
 }
 
+/// Empty slot 0 (A) or 1 (B).
+#[tauri::command]
+fn audio_unload(player: State<Player>, slot: usize) -> Result<(), String> {
+    player.unload(slot)
+}
+
 #[derive(Serialize)]
 struct Detail {
     /// Seconds actually covered, on whole frames.
@@ -176,6 +182,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             list_dir,
             audio_load,
+            audio_unload,
             audio_peaks,
             audio_play,
             audio_pause,

@@ -39,6 +39,7 @@ export interface Status {
 export const listDir = (dir: string) => invoke<Entry[]>("list_dir", { dir });
 export const audioLoad = (slot: Slot, path: string) =>
   invoke<Loaded>("audio_load", { slot, path });
+export const audioUnload = (slot: Slot) => invoke<void>("audio_unload", { slot });
 export const audioPeaks = (slot: Slot, start: number, end: number, n: number) =>
   invoke<Detail>("audio_peaks", { slot, start, end, n });
 export const audioPlay = () => invoke<void>("audio_play");

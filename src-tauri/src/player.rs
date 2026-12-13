@@ -323,29 +323,64 @@ impl Player {
         }
     }
 
-    /// Put a decoded file in a slot. Loading A is "open a new sample": it
-    /// stops playback, drops the loop and empties B, which belonged to the
-    /// previous A. Loading B never interrupts A.
+    /// Put a decoded file in a slot, leaving the other slot alone. With the
+    /// other one empty this is "open a new sample": it stops playback, drops
+    /// the loop and starts from the beginning. With both in use it is a
+    /// comparison: loop and transport stay, and a sample replaced while it is
+    /// being heard gives way to the new one at the same point.
     pub fn load(&self, slot: usize, buf: Buffer) -> Result<(), String> {
         let mut g = self.inner.lock().map_err(|e| e.to_string())?;
         if slot > 1 {
             return Err("no such slot".into());
         }
-        if slot == 0 {
+        if g.slots[1 - slot].is_none() {
             self.global.playing.store(false, Relaxed);
-            g.slots = [Some(buf), None];
-            g.active = 0;
+            g.slots[slot] = Some(buf);
+            g.active = slot;
             g.loop_secs = None;
-            self.start_voice(&mut g, 0.0)
-        } else {
-            g.slots[1] = Some(buf);
-            if g.active == 1 {
-                let t = Self::position(&g);
-                self.start_voice(&mut g, t)
-            } else {
-                Ok(())
-            }
+            return self.start_voice(&mut g, 0.0);
         }
+        let t = Self::position(&g);
+        g.slots[slot] = Some(buf);
+        if g.active != slot {
+            return Ok(());
+        }
+        let t = Self::landing(&g, t);
+        self.start_voice(&mut g, t)
+    }
+
+    /// Empty a slot. If it was being heard, the other one takes over.
+    pub fn unload(&self, slot: usize) -> Result<(), String> {
+        let mut g = self.inner.lock().map_err(|e| e.to_string())?;
+        if slot > 1 {
+            return Err("no such slot".into());
+        }
+        let t = Self::position(&g);
+        g.slots[slot] = None;
+        if g.active != slot {
+            return Ok(());
+        }
+        if g.slots[1 - slot].is_none() {
+            self.global.playing.store(false, Relaxed);
+            g.loop_secs = None;
+            return self.start_voice(&mut g, 0.0);
+        }
+        g.active = 1 - slot;
+        let t = Self::landing(&g, t);
+        self.start_voice(&mut g, t)
+    }
+
+    /// Where to carry on in the active buffer after `t` in another: the same
+    /// point, or if it is too short for that, the loop's start or the beginning.
+    fn landing(g: &Inner, t: f64) -> f64 {
+        let dur = g.slots[g.active].as_ref().map_or(0.0, Buffer::duration);
+        if t < dur {
+            return t;
+        }
+        g.loop_secs
+            .map(|(start, _)| start)
+            .filter(|s| *s < dur)
+            .unwrap_or(0.0)
     }
 
     /// Switch to the other slot at the same point in time, keeping the
@@ -600,5 +635,49 @@ mod tests {
         assert!(at(7.0, Some((4.0, 8.0))), "wraps to the loop's start");
         assert!(!at(7.0, Some((6.0, 8.0))), "loop wholly past the end");
         assert!(at(10.0, None), "both finished");
+    }
+
+    #[test]
+    fn slots_load_separately() {
+        let p = Player::new();
+        let st = || p.status().unwrap();
+
+        // Either can be first, and the first is the one heard.
+        p.load(1, ramp(10)).unwrap();
+        assert_eq!((st().slot, st().loaded), (1, [false, true]));
+
+        // Loading the one not heard changes nothing else.
+        p.set_loop(Some((4.0, 6.0))).unwrap();
+        p.seek(5.0).unwrap();
+        p.load(0, ramp(8)).unwrap();
+        let s = st();
+        assert_eq!((s.slot, s.loaded, s.position), (1, [true, true], 5.0));
+        assert_eq!(s.looping, Some((4.0, 6.0)));
+
+        // Nor does replacing A empty B, or lose the place when A is heard.
+        p.select(0).unwrap();
+        p.load(0, ramp(9)).unwrap();
+        let s = st();
+        assert_eq!((s.slot, s.loaded, s.position), (0, [true, true], 5.0));
+        assert_eq!((s.looping, s.duration), (Some((4.0, 6.0)), 9.0));
+
+        // Too short for this point: the loop's start, or else the beginning.
+        p.load(0, ramp(5)).unwrap();
+        assert_eq!(st().position, 4.0);
+        p.load(0, ramp(3)).unwrap();
+        assert_eq!(st().position, 0.0);
+
+        // Emptying the one heard hands over to the other.
+        p.unload(0).unwrap();
+        assert_eq!((st().slot, st().loaded), (1, [false, true]));
+        assert_eq!(st().looping, Some((4.0, 6.0)));
+
+        // On its own again, a new sample starts afresh.
+        p.seek(5.0).unwrap();
+        p.load(1, ramp(10)).unwrap();
+        assert_eq!((st().position, st().looping), (0.0, None));
+        p.unload(1).unwrap();
+        assert_eq!((st().loaded, st().duration), ([false, false], 0.0));
+        assert!(p.play().is_err());
     }
 }

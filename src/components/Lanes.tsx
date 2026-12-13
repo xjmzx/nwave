@@ -1,4 +1,5 @@
 import { useRef } from "react";
+import { X } from "lucide-react";
 import { slide, type Span } from "../lib/view";
 import { cn } from "../lib/cn";
 import type { Slot } from "../lib/tauri";
@@ -14,6 +15,7 @@ interface Props {
   region: Span | null;
   looping: boolean;
   onSelect: (slot: Slot) => void;
+  onUnload: (slot: Slot) => void;
   onAdjust: (region: Span) => void;
   onView: (view: Span) => void;
 }
@@ -24,7 +26,7 @@ const DRAG_PX = 4;
     waveform: which is playing, where the loop lies in each, and which part is
     on screen. Click a line to hear it; drag the loop's bar to move the loop. */
 export function Lanes({
-  tracks, active, total, view, position, region, looping, onSelect, onAdjust, onView,
+  tracks, active, total, view, position, region, looping, onSelect, onUnload, onAdjust, onView,
 }: Props) {
   const drag = useRef<{ x0: number; from: Span | null; moved: boolean } | null>(null);
   if (total <= 0 || tracks.length === 0) return null;
@@ -85,7 +87,7 @@ export function Lanes({
                 style={{ left: pct(view[0]), width: pct(view[1] - view[0]) }}
               />
             )}
-            <div className="pointer-events-none absolute inset-x-2 top-1 flex items-baseline gap-2 text-xs">
+            <div className="pointer-events-none absolute left-2 right-8 top-1 flex items-baseline gap-2 text-xs">
               <span className="font-semibold">{slot ? "B" : "A"}</span>
               <span className="truncate">{name}</span>
             </div>
@@ -118,6 +120,18 @@ export function Lanes({
                 className="pointer-events-none absolute bottom-0 h-4 w-px bg-accent"
                 style={{ left: `min(${pct(position)}, 100% - 1px)` }}
               />
+            )}
+            {tracks.length > 1 && (
+              <button
+                onClick={() => onUnload(slot)}
+                // The line under it takes hold of the pointer otherwise.
+                onPointerDown={(e) => e.stopPropagation()}
+                title={`Empty ${slot ? "B" : "A"}`}
+                aria-label={`Empty ${slot ? "B" : "A"}`}
+                className="absolute right-1 top-1 rounded p-0.5 text-muted hover:bg-surfaceHover hover:text-fg"
+              >
+                <X size={12} />
+              </button>
             )}
           </div>
         );

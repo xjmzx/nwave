@@ -13,6 +13,7 @@ import {
   audioSetLoop,
   audioSetVolume,
   audioStatus,
+  audioUnload,
   type Loaded,
   type Slot,
   type Status,
@@ -79,7 +80,7 @@ export default function App() {
 
   const waveBox = useRef<HTMLDivElement>(null);
   /** What the player is doing now, for `load` to carry over. */
-  const now = useRef({ looping: false, playing: false });
+  const now = useRef({ looping: false, playing: false, loaded: IDLE.loaded });
 
   // A double-click is two clicks: without this the second one reloads the
   // file the first just started, and playback jumps back to the beginning.
@@ -92,21 +93,22 @@ export default function App() {
     lastLoad.current = { key, at };
     setBusy(name(path));
     setError(null);
-    // Read first: loading stops the player and clears its loop.
+    // Read first: loading into an empty player stops it and clears its loop.
     const before = now.current;
+    const other = slot ? 0 : 1;
     try {
       const info = await audioLoad(slot, path);
       const sample = { ...info, path };
-      if (slot === 0) {
-        setSamples([sample, null]);
+      setSamples((s) => (slot ? [s[0], sample] : [sample, s[1]]));
+      // With the other slot in use this is a comparison: the loop, the place
+      // and the transport all carry on. On its own it is a new start.
+      if (!before.loaded[other]) {
         setRegion(null);
         setView(null);
         // Left on, the loop stays on: the whole of the new sample.
         if (before.looping) await audioSetLoop(WHOLE);
         // Play on if it was playing; from paused or stopped, load and wait.
         if (before.playing) await audioPlay();
-      } else {
-        setSamples((s) => [s[0], sample]);
       }
     } catch (e) {
       setError(`${name(path)}: ${e}`);
@@ -119,7 +121,12 @@ export default function App() {
   const scale = useMemo(() => levelScale(samples.map((s) => s?.peaks)), [samples]);
   const total = Math.max(samples[0]?.duration ?? 0, samples[1]?.duration ?? 0);
   const looping = status.looping !== null;
-  now.current = { looping, playing: status.playing };
+  now.current = { looping, playing: status.playing, loaded: status.loaded };
+
+  // A shorter sample can leave the view past the end of the time scale.
+  useEffect(() => {
+    setView((v) => (v && v[1] > total ? null : v));
+  }, [total]);
 
   const toggle = useCallback(() => {
     (status.playing ? audioPause() : audioPlay()).catch(fail);
@@ -160,6 +167,16 @@ export default function App() {
       .catch(fail);
   };
 
+  const unload = (slot: Slot) => {
+    audioUnload(slot)
+      .then(() => {
+        setSamples((s) => (slot ? [s[0], null] : [null, s[1]]));
+        // Whichever was heard, it is the other one now.
+        setStatus((s) => ({ ...s, slot: slot ? 0 : 1 }));
+      })
+      .catch(fail);
+  };
+
   /** Fit the region to the window, with a little either side; again for the
       whole length. */
   const toggleZoom = () => {
@@ -183,7 +200,7 @@ export default function App() {
       toggle();
     } else if (e.key === "Home" && active) {
       cue();
-    } else if (e.key === "Tab" && !e.shiftKey && samples[1]) {
+    } else if (e.key === "Tab" && !e.shiftKey && samples[status.slot ? 0 : 1]) {
       if (!e.repeat) select(status.slot ? 0 : 1);
     } else if (e.key.toLowerCase() === "l" && active) {
       if (!e.repeat) toggleLoop();
@@ -221,8 +238,7 @@ export default function App() {
       <div className="grid min-h-0 flex-1 grid-cols-[minmax(14rem,20rem)_minmax(0,1fr)_2.5rem] gap-3">
         <Browser
           loaded={[samples[0]?.path ?? null, samples[1]?.path ?? null]}
-          onOpen={(p) => load(0, p)}
-          onOpenB={(p) => load(1, p)}
+          onOpen={load}
         />
 
         <main className="flex min-h-0 min-w-0 flex-col gap-3">
@@ -267,6 +283,7 @@ export default function App() {
             region={region}
             looping={looping}
             onSelect={select}
+            onUnload={unload}
             onAdjust={adjust}
             onView={setView}
           />

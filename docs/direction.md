@@ -83,6 +83,8 @@ thick part. The bright line is playing.
 
 | To | Do |
 |---|---|
+| Choose A or B | "Load into" above the file list; then click a file, or Open file. The other letter on a row, under the pointer, loads it there instead |
+| Empty A or B | the × at the end of its line, when both are loaded |
 | Loop the whole sample | the loop button or L, with nothing marked |
 | Loop a part | drag across the waveform; L turns it off and on |
 | Back to the whole | the × beside the region's times |
@@ -95,9 +97,14 @@ thick part. The bright line is playing.
 
 - **A and B share one loop**, at the same times in both. Looping the whole
   sample, each runs to its own end.
-- Loading another sample plays on if something was playing. From paused or
-  stopped it loads and waits; it used to start by itself.
-- The loop stays on when another sample is loaded, over the whole of it.
+- **A and B load separately**, from any folder, in either order. Loading one
+  never changes the other, nor which is heard.
+- With both loaded, a new sample is a comparison: the loop, the place and the
+  transport carry on. If it is too short for that place it starts at the loop's
+  start, or failing that the beginning.
+- With only one loaded, replacing it is a new start: the beginning, no region.
+  The loop, if on, is the whole of it. It plays on if something was playing;
+  from paused or stopped it loads and waits.
 - The time scale is the longer of the two, so switching moves nothing on screen.
 - **A ruler gives the granularity.** Its steps go from minutes down to a tenth
   of a millisecond, whichever fit.
@@ -110,6 +117,54 @@ thick part. The bright line is playing.
   unless the view is under half a second.
 - Switching to a sample too short to have anything at this point is refused,
   with a message, and playback carries on. It used to run off the end and stop.
+
+## 4b. Ideas, not decided (2026-12-13)
+
+From the owner after using 4a on macOS. Notes only, apart from item 1. In the
+order suggested.
+
+**1. A and B from different folders.** Built the same day; see 4a.
+
+**2. A loop each for A and B.** They share one loop at the same times, which
+suits two versions of the same recording. Two different samples rarely have
+their bars in the same place, so comparing loops from each needs a region per
+slot. What a switch should do with the position then is open: start at the
+other loop's beginning, or land at the same point within the bar.
+
+**3. Snapping.** The ruler's ticks are round numbers of seconds, and beats
+rarely fall on them: a bar is 2 s at 120 BPM but 1.89 s at 127. Snapping to
+those ticks gives tidy times, and would usually pull an edge off the beat.
+Snapping is most useful against ticks that are beats, which needs item 4. If it
+comes: one switch, off by default, and it follows the ticks on screen, so
+zooming in makes it finer.
+
+**4. BPM.** In the order of how far each can be trusted:
+
+- **From the loop.** Say how many bars the region is: BPM = bars x 4 x 60 /
+  length in seconds, taking 4 beats to the bar. nsmpl ended up here. Exact if
+  the loop and the count are right, and needs no analysis. It also gives the
+  beat ticks for item 3: the loop's start is beat one.
+- **From the file.** MP3 (`TBPM`), FLAC and Ogg (`BPM`) and M4A (`tmpo`) have a
+  tag for it, and symphonia, already used here, reads all of them. WAV has no
+  standard one; some sample packs and DAWs write an `acid` chunk, which
+  symphonia does not read. The tag is whatever its writer put there.
+- **By analysis.** nsmpl used `aubio tempo`, then switched it off: it reports
+  half or double the tempo. A guess to be confirmed, and one more program to
+  install on each system.
+- **From DAW projects.** Each DAW has its own format, some of them closed.
+  Not suggested: export the audio and use one of the above.
+
+A worked example, Federico Leocata's "Ephemere" (macOS, 2026-12-13). The owner
+marked a loop by hand from 0 to 9.595 s. Measured, the pattern repeats every
+9.600 s: 4 bars at 100 BPM. The loop was 5 ms short. Counted as 4 bars it reads
+100.05 BPM, so rounding finds the tempo and the beat ticks would put the edge
+right. Snapping to the time ticks would have worked too, but only because 100
+BPM is a round number and the track starts on the beat. `aubio tempo` on its
+first 70 s said 104.35, and the file has no BPM tag.
+
+The suite already shares tempos in `~/.local/share/ndisc-suite/bpm.json`
+(contract: `nplay/schema/bpm-store-v1.md`). nwave could read it. Its rule, that
+an analysis never replaces what a person set, applies if nwave writes to it.
 
 ## 5. State on 2026-10-06
 

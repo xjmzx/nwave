@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { ArrowUp, FileAudio, Folder, FolderOpen } from "lucide-react";
-import { listDir, type Entry } from "../lib/tauri";
+import { listDir, type Entry, type Slot } from "../lib/tauri";
 import { fmtSize } from "../lib/format";
 import { cn } from "../lib/cn";
 
@@ -31,19 +31,21 @@ function write(key: string, v: string) {
 interface Props {
   /** Paths loaded in A and B, to mark their rows. */
   loaded: [string | null, string | null];
-  onOpen: (path: string) => void;
-  onOpenB: (path: string) => void;
+  onOpen: (slot: Slot, path: string) => void;
 }
 
 /** A plain folder browser: pick a root, walk down, click a file to audition
     it — or open a file directly, which brings its folder with it. The full
     library browser (coverage, clip/source views) is nsmpl's and comes over
     later. */
-export function Browser({ loaded, onOpen, onOpenB }: Props) {
+export function Browser({ loaded, onOpen }: Props) {
   const [root, setRoot] = useState<string | null>(() => read(ROOT_KEY));
   const [dir, setDir] = useState<string | null>(() => read(DIR_KEY) ?? read(ROOT_KEY));
   const [entries, setEntries] = useState<Entry[]>([]);
   const [error, setError] = useState<string | null>(null);
+  /** Where a click on a file, or Open file, puts it. */
+  const [target, setTarget] = useState<Slot>(0);
+  const other: Slot = target ? 0 : 1;
 
   useEffect(() => {
     if (!dir) return;
@@ -92,7 +94,7 @@ export function Browser({ loaded, onOpen, onOpenB }: Props) {
       setRoot(folder);
     }
     setDir(folder);
-    onOpen(picked);
+    onOpen(target, picked);
   }
 
   const atRoot = !dir || !root || dir === root || !dir.startsWith(root);
@@ -113,7 +115,7 @@ export function Browser({ loaded, onOpen, onOpenB }: Props) {
         </button>
         <button
           onClick={chooseFile}
-          title="Open file…"
+          title={`Open file… (into ${"AB"[target]})`}
           aria-label="Open file"
           className="rounded p-1.5 text-muted hover:bg-surfaceHover hover:text-fg"
         >
@@ -128,12 +130,30 @@ export function Browser({ loaded, onOpen, onOpenB }: Props) {
           <ArrowUp size={14} />
         </button>
       </div>
+      <div className="flex items-center gap-1 px-4 pb-2 text-xs text-muted">
+        <span className="mr-1">Load into</span>
+        {([0, 1] as const).map((slot) => (
+          <button
+            key={slot}
+            onClick={() => setTarget(slot)}
+            aria-pressed={target === slot}
+            aria-label={`Load into ${"AB"[slot]}`}
+            title={`Click a file to load it into ${"AB"[slot]}; the other one stays as it is`}
+            className={cn(
+              "h-6 w-7 rounded font-semibold",
+              target === slot ? "bg-fg text-bg" : "bg-surface hover:bg-surfaceHover hover:text-fg",
+            )}
+          >
+            {"AB"[slot]}
+          </button>
+        ))}
+      </div>
       {rel && <div className="truncate px-4 pb-1 text-xs text-muted">{rel}</div>}
       {error && <div className="px-4 py-2 text-xs text-alert">{error}</div>}
 
       <ul className="min-h-0 flex-1 overflow-auto text-sm">
         {entries.map((e) => {
-          const slot = loaded[0] === e.path ? "A" : loaded[1] === e.path ? "B" : null;
+          const slot = (["A", "B"] as const).filter((_, i) => loaded[i] === e.path).join("");
           return (
             <li
               key={e.path}
@@ -143,14 +163,14 @@ export function Browser({ loaded, onOpen, onOpenB }: Props) {
               )}
             >
               <button
-                onClick={() => (e.is_dir ? setDir(e.path) : onOpen(e.path))}
+                onClick={() => (e.is_dir ? setDir(e.path) : onOpen(target, e.path))}
                 className="flex min-w-0 flex-1 items-center gap-2 text-left"
                 title={e.name}
               >
                 {e.is_dir ? (
-                  <Folder size={13} className="shrink-0 text-muted" />
+                  <Folder size={13} className="w-4 shrink-0 text-muted" />
                 ) : (
-                  <span className="w-[13px] shrink-0 text-center text-xs font-semibold text-accent">
+                  <span className="w-4 shrink-0 text-center text-xs font-semibold text-accent">
                     {slot}
                   </span>
                 )}
@@ -162,12 +182,11 @@ export function Browser({ loaded, onOpen, onOpenB }: Props) {
                     {fmtSize(e.size)}
                   </span>
                   <button
-                    onClick={() => onOpenB(e.path)}
-                    disabled={!loaded[0]}
-                    title="Load beside the current sample, to compare (B)"
-                    className="hidden shrink-0 rounded px-1.5 text-xs text-muted hover:bg-surface hover:text-fg disabled:opacity-30 group-hover:block"
+                    onClick={() => onOpen(other, e.path)}
+                    title={`Load into ${"AB"[other]} instead`}
+                    className="hidden shrink-0 rounded px-1.5 text-xs text-muted hover:bg-surface hover:text-fg group-hover:block"
                   >
-                    B
+                    {"AB"[other]}
                   </button>
                 </>
               )}
