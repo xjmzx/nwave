@@ -1,8 +1,8 @@
 pub mod player;
 
-use player::{Player, Status};
+use player::{Bounced, Player, Status};
 use serde::Serialize;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use tauri::State;
 
 /// Extensions the browser lists. Opus is absent on purpose: the decoder set
@@ -146,6 +146,54 @@ fn audio_set_mix(player: State<Player>, mix: f32) -> Result<(), String> {
     player.set_mix(mix)
 }
 
+#[derive(Serialize)]
+struct Saved {
+    /// Where it went, with the `.wav` added if it was missing.
+    path: String,
+    #[serde(flatten)]
+    bounced: Bounced,
+}
+
+/// Write what is heard to a 24-bit WAV at `path`, which must not be one of
+/// `sources`, the files it is made from.
+#[tauri::command]
+async fn audio_bounce(
+    player: State<'_, Player>,
+    path: String,
+    sources: Vec<String>,
+) -> Result<Saved, String> {
+    let bounce = player.bounce()?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut path = PathBuf::from(path);
+        if !path
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("wav"))
+        {
+            path.as_mut_os_string().push(".wav");
+            // The save dialog asked about the name without it.
+            if path.exists() {
+                return Err(format!("{} already exists", path.display()));
+            }
+        }
+        // By what they are on disk, so a link to a source counts too.
+        if let Ok(to) = path.canonicalize() {
+            if sources
+                .iter()
+                .any(|s| Path::new(s).canonicalize().is_ok_and(|s| s == to))
+            {
+                return Err("That is one of the loaded samples: choose another name".into());
+            }
+        }
+        let bounced = bounce.write(&path)?;
+        Ok(Saved {
+            path: path.to_string_lossy().into_owned(),
+            bounced,
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 #[tauri::command]
 fn audio_play(player: State<Player>) -> Result<(), String> {
     player.play()
@@ -196,6 +244,7 @@ pub fn run() {
             audio_load,
             audio_unload,
             audio_peaks,
+            audio_bounce,
             audio_play,
             audio_cue,
             audio_set_mix,

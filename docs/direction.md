@@ -20,6 +20,10 @@ shorter, current picture.
 - **2026-12-13: a minimal player for now.** Edits, keys and publishing are
   parked, not dropped. Work goes into handling loops and moving between A and B
   (section 4a). What follows still holds for when they are picked up again.
+- **2026-12-14: bounce, key, publish.** Three things come over from nsmpl as
+  ideas, one at a time and each tested before the next (section 4c). Edits stay
+  parked. nsmpl is left as it is for now; rebuilding it from nwave's code is a
+  later question.
 - **A new app, not a rework of nsmpl.** nsmpl stays installed and working; it
   is a parts bin (section 6). The reason to start from the ground up is to see
   what can be achieved, in the hope of something more solid to offer in nsmpl,
@@ -173,6 +177,37 @@ So: read the name, then the tag; say "105 BPM, 4 bars" when the length agrees,
 **Parked:** snapping to the ruler. Samples that are loops already need no
 trimming to the beat.
 
+## 4c. Bounce, key, publish (2026-12-14)
+
+**Built: the bounce.** The button at the top of the right strip saves what is
+heard to a WAV.
+
+- It writes what the output would be given: the same source (`BufSource`) is
+  read into a file, so the bounce cannot sound different from playback. No
+  ffmpeg.
+- **What it holds:** one pass of the loop, or the whole length if the loop is
+  off, at the current cross-fade. A shorter B repeats, as it does when playing.
+  The output level is left out. One sample alone bounces as itself.
+- **24-bit WAV**, at the samples' own rate, where the save dialog says. It
+  opens at the last place used. A loaded sample is never overwritten.
+- The result is shown at the top right, with its peak. Over 0 dB it is cut off,
+  and says so; only a sample that is over by itself can do that.
+- **A and B must be at the same rate** to be bounced together. When they are
+  not, a warning shows from the moment both are loaded. They still play
+  together. A proper conversion can come later if it is missed.
+
+**Next: the key.** nshot's `src/key.rs` is the basis: the secret stays in Rust,
+is kept in the system keychain, and is read back to confirm it was stored.
+
+- Separate keychain entry for dev builds.
+- **No "generate key" at all** (owner). nsmpl has one, and it can replace a
+  stored key without asking. Here a key is only ever pasted in.
+
+**Then: publishing** the bounce. nshot's `src/blossom.rs` for the upload, then a
+kind 1063 event, as the rest of the suite uses, with the `t` and `alt` tags of
+`clip.v1`. It may not be tested straight away. Open: `clip.v1` describes one
+source, and a bounce of A and B has two.
+
 ## 5. State on 2026-10-06
 
 Player only: folder browser, one waveform (click to seek, drag to mark a
@@ -219,20 +254,20 @@ macOS results are in section 8.
 |---|---|---|
 | File browser, coverage bar, folder/file views | `src/components/FileBrowser.tsx`, listing commands in `src-tauri/src/lib.rs` | Lift. A layout fix for long lists exists uncommitted on the Mac; it is held for this. |
 | Library roots, clip ↔ source lookup, published list | `lib.rs`: `resolve_source`, roots manifest, `clips_root`, `released_rels` | Lift. This is the link to ntree and ndisc. |
-| Key storage | `lib.rs` identity section, `IdentityPanel.tsx` | Lift as-is; dev builds already use a separate keyring. |
+| Key storage | `lib.rs` identity section, `IdentityPanel.tsx` | Superseded: nshot's `key.rs` instead (section 4c). |
 | Publisher (kind 1063, reactions, relay results) | `src/lib/nostr.ts`, `NostrPanel.tsx` | Lift after edits. |
 | External tools (ffmpeg, ffprobe) | `src-tauri/src/tools.rs` — vendored, identical in nplay, nsmpl, ntree | Copy in unchanged when edits start. It already solves a Finder-launched Mac app not seeing Homebrew's ffmpeg. |
 | Edits: trim, cut, gain, padding | separate commands in `lib.rs`, each writing a file beside the source | Reshape into one edit list rendered in one ffmpeg pass, written away from the source. |
 | Fades | inside `render_mix` / `EnvelopeStrip.tsx` | Reuse the filter logic; the interface is tied to the decks. |
 | BPM store | `lib.rs`: `known_bpm`, `store_bars_bpm` | Keep if BPM display stays. |
 | `Player.tsx`, WaveSurfer, `read_audio_file` | | Dropped — this is what `player.rs` replaces. |
-| Second deck, master strip, mix bounce, `render_mix` | | Dropped. |
-| Upload to nostr.build (NIP-96) | `uploadToNip96` | Dropped; ndisc has a working Blossom uploader to copy if uploads are wanted. |
+| Second deck, master strip, `render_mix` | | Dropped. The bounce was built anew (section 4c). |
+| Upload to nostr.build (NIP-96) | `uploadToNip96` | Dropped; nshot's `blossom.rs` instead (section 4c). |
 
 ## 7. Order of work
 
-Steps 3 to 7 are parked (section 2). The loop, zoom and A/B work of section 4a
-came in between.
+**Now: bounce (built), then the key, then publishing** — section 4c, which
+brings step 6 forward. Steps 3 to 5 and 7 stay parked (section 2).
 
 1. ~~Player-only build, tested on Linux.~~ Done.
 2. ~~Test the same build on macOS.~~ Done on built-in speakers, 2026-12-13;

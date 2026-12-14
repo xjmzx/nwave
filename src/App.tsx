@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getVersion } from "@tauri-apps/api/app";
-import { Pause, Play, Repeat, SkipBack, Square, Volume2, ZoomIn, ZoomOut } from "lucide-react";
+import { save } from "@tauri-apps/plugin-dialog";
+import { Download, Pause, Play, Repeat, SkipBack, Square, Volume2, ZoomIn, ZoomOut } from "lucide-react";
 import { Browser } from "./components/Browser";
 import { Lanes } from "./components/Lanes";
 import { levelScale, Waveform } from "./components/Waveform";
 import {
+  audioBounce,
   audioCue,
   audioLoad,
   audioPause,
@@ -16,12 +18,13 @@ import {
   audioSetVolume,
   audioStatus,
   audioUnload,
+  type Bounced,
   type Loaded,
   type Slot,
   type Status,
 } from "./lib/tauri";
 import { makeClock } from "./lib/clock";
-import { fmtTime } from "./lib/format";
+import { fmtLevel, fmtRate, fmtTime } from "./lib/format";
 import { rulerStep, slide, WHOLE, type Span } from "./lib/view";
 import { cn } from "./lib/cn";
 
@@ -41,6 +44,11 @@ const IDLE: Status = {
 };
 
 const name = (p: string) => p.split("/").pop() ?? p;
+const stem = (p: string) => name(p).replace(/\.[^.]+$/, "");
+const folder = (p: string) => p.replace(/\/[^/]+$/, "");
+
+/** Where the last bounce was saved. */
+const BOUNCE_KEY = "nwave.bounce";
 
 export default function App() {
   const [version, setVersion] = useState("");
@@ -53,6 +61,8 @@ export default function App() {
   const [view, setView] = useState<Span | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [bouncing, setBouncing] = useState(false);
+  const [bounced, setBounced] = useState<Bounced | null>(null);
 
   useEffect(() => {
     getVersion().then(setVersion).catch(() => {});
@@ -127,6 +137,8 @@ export default function App() {
   const two = samples[0] !== null && samples[1] !== null;
   /** Both are heard, B following A. */
   const both = two && status.mix > 0 && status.mix < 1;
+  /** Two rates can be compared, but not yet bounced together. */
+  const unlike = two && samples[0]!.sample_rate !== samples[1]!.sample_rate;
   now.current = { looping, playing: status.playing, loaded: status.loaded };
 
   // A shorter sample can leave the view past the end of the time scale.
@@ -198,6 +210,33 @@ export default function App() {
     if (next[1] - next[0] < total) setView(next);
   };
 
+  /** Save what is heard: one pass of the loop, or the whole sample. */
+  const bounce = async () => {
+    if (!active) return;
+    const heard = both ? [samples[0]!, samples[1]!] : [active];
+    const what = heard.map((s) => stem(s.path).slice(0, 60)).join(" + ");
+    const file = `${what}${looping && region ? " loop" : ""} bounce.wav`;
+    setBouncing(true);
+    setError(null);
+    setBounced(null);
+    try {
+      const last = localStorage.getItem(BOUNCE_KEY);
+      const path = await save({
+        title: "Save the bounce",
+        defaultPath: last ? `${last}/${file}` : file,
+        filters: [{ name: "WAV", extensions: ["wav"] }],
+      });
+      if (!path) return;
+      const done = await audioBounce(path, samples.flatMap((s) => (s ? [s.path] : [])));
+      localStorage.setItem(BOUNCE_KEY, folder(done.path));
+      setBounced(done);
+    } catch (e) {
+      fail(e);
+    } finally {
+      setBouncing(false);
+    }
+  };
+
   const toggleLoop = () => {
     audioSetLoop(looping ? null : (region ?? WHOLE)).catch(fail);
   };
@@ -243,13 +282,26 @@ export default function App() {
       <header className="flex items-baseline gap-2 px-1">
         <h1 className="text-sm font-semibold tracking-wide">nwave</h1>
         {version && <span className="text-xs text-muted">{version}</span>}
-        <span className="ml-auto truncate text-xs text-alert">{error}</span>
+        {error ? (
+          <span className="ml-auto truncate text-xs text-alert">{error}</span>
+        ) : (
+          bounced && (
+            <span className="ml-auto truncate text-xs text-muted" title={bounced.path}>
+              Saved {name(bounced.path)} · {fmtTime(bounced.duration)} ·{" "}
+              <span className={cn(bounced.peak > 1 && "text-warn")}>
+                peak {fmtLevel(bounced.peak)}
+                {bounced.peak > 1 && ", clipped"}
+              </span>
+            </span>
+          )
+        )}
       </header>
 
       <div className="grid min-h-0 flex-1 grid-cols-[minmax(14rem,20rem)_minmax(0,1fr)_2.5rem] gap-3">
         <Browser
           loaded={[samples[0]?.path ?? null, samples[1]?.path ?? null]}
           onOpen={load}
+          written={bounced?.path ?? null}
         />
 
         <main className="flex min-h-0 min-w-0 flex-col gap-3">
@@ -259,8 +311,16 @@ export default function App() {
             </span>
             {active && !busy && !both && (
               <span className="shrink-0 text-xs text-muted">
-                {(active.sample_rate / 1000).toFixed(1)} kHz ·{" "}
+                {fmtRate(active.sample_rate)} ·{" "}
                 {active.channels === 1 ? "mono" : active.channels === 2 ? "stereo" : `${active.channels} ch`}
+              </span>
+            )}
+            {unlike && !busy && (
+              <span
+                className="ml-auto shrink-0 text-xs text-warn"
+                title="They play together, but can only be bounced together at the same sample rate"
+              >
+                Different rates: A {fmtRate(samples[0]!.sample_rate)}, B {fmtRate(samples[1]!.sample_rate)}
               </span>
             )}
           </div>
@@ -392,8 +452,21 @@ export default function App() {
           </div>
         </main>
 
-        {/* Reserved: edits and publishing arrive here. */}
-        <aside className="flex flex-col items-center gap-6 rounded-lg bg-panel py-4 text-xs text-muted/60">
+        {/* What is done with what is heard. Edits and publishing arrive here. */}
+        <aside className="flex flex-col items-center gap-6 rounded-lg bg-panel py-2 text-xs text-muted/60">
+          <button
+            className={cn(btn, "h-8 w-8")}
+            onClick={bounce}
+            disabled={!active || bouncing || (both && unlike)}
+            aria-label="Bounce"
+            title={
+              both && unlike
+                ? "A and B need the same sample rate to be bounced together"
+                : `Bounce to a WAV: ${both ? "A and B as mixed" : "AB"[status.slot] + " alone"}, ${looping ? "one pass of the loop" : "the whole length"}`
+            }
+          >
+            <Download size={15} />
+          </button>
           <span className="[writing-mode:vertical-rl]">edits</span>
           <span className="[writing-mode:vertical-rl]">publish</span>
         </aside>

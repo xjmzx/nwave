@@ -27,6 +27,8 @@ rodio = { version = "0.19", default-features = false, features = ["symphonia-all
 # needs it: opening one panicked inside rodio at "Seek errors should not occur
 # during initialization".
 symphonia = { version = "0.5", default-features = false, features = ["all"] }
+# Writes the bounce.
+hound = "3.5"
 
 # Dev builds are optimised too: dependencies fully (they compile once), nwave
 # itself lightly. Otherwise decoding a long file takes half a minute.

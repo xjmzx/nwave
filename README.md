@@ -5,8 +5,9 @@ edit it, save a version, publish it. Successor in intent to nsmpl; the design
 is in `xjmzx/nsmpl`, `docs/sample-editor-design-2026-10-06.md`; the current
 direction, state and macOS test steps are in `docs/direction.md`.
 
-**Status: player only.** Browse folders, load a sample, play, mark and loop a
-region, zoom, compare two files (A/B). No edits, no publishing, no keys yet.
+**Status: player and bounce.** Browse folders, load a sample, play, mark and loop a
+region, zoom, compare two files (A/B). Bounce what is heard, A and B
+as mixed, to a 24-bit WAV. No edits, no publishing, no keys yet.
 
 Playback is in Rust (`src-tauri/src/player.rs`): the file is decoded whole
 into memory and the output indexes it directly, so loops are exact to the

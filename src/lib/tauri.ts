@@ -39,12 +39,22 @@ export interface Status {
   volume: number;
 }
 
+export interface Bounced {
+  path: string;
+  duration: number;
+  /** The loudest sample; over 1 was cut off at 1. */
+  peak: number;
+}
+
 export const listDir = (dir: string) => invoke<Entry[]>("list_dir", { dir });
 export const audioLoad = (slot: Slot, path: string) =>
   invoke<Loaded>("audio_load", { slot, path });
 export const audioUnload = (slot: Slot) => invoke<void>("audio_unload", { slot });
 export const audioPeaks = (slot: Slot, start: number, end: number, n: number) =>
   invoke<Detail>("audio_peaks", { slot, start, end, n });
+/** Write what is heard to a WAV; `sources` are files it must not replace. */
+export const audioBounce = (path: string, sources: string[]) =>
+  invoke<Bounced>("audio_bounce", { path, sources });
 export const audioPlay = () => invoke<void>("audio_play");
 export const audioCue = () => invoke<void>("audio_cue");
 export const audioSetMix = (mix: number) => invoke<void>("audio_set_mix", { mix });

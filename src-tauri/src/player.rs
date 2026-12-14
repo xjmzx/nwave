@@ -203,6 +203,17 @@ struct Global {
     mix: AtomicU32,
 }
 
+impl Global {
+    /// Playing at full level.
+    fn full(mix: f32) -> Arc<Self> {
+        Arc::new(Global {
+            playing: AtomicBool::new(true),
+            volume: AtomicU32::new(1.0f32.to_bits()),
+            mix: AtomicU32::new(mix.to_bits()),
+        })
+    }
+}
+
 /// How quickly a change of mix is followed, in seconds. Long enough not to
 /// click, short enough that a switch still feels immediate.
 const MIX_EASE: f32 = 0.005;
@@ -250,6 +261,20 @@ struct BufSource {
     cur: Option<Frame>,
 }
 
+impl Voice {
+    fn new(pos: u64, lead: &Buffer, region: Option<(f64, f64)>) -> Arc<Self> {
+        let voice = Arc::new(Voice {
+            alive: AtomicBool::new(true),
+            pos: AtomicU64::new(pos),
+            loop_on: AtomicBool::new(false),
+            loop_start: AtomicU64::new(0),
+            loop_end: AtomicU64::new(0),
+        });
+        apply_loop(&voice, lead, region);
+        voice
+    }
+}
+
 impl Iterator for BufSource {
     type Item = f32;
 
@@ -280,6 +305,27 @@ impl Iterator for BufSource {
 }
 
 impl BufSource {
+    fn new(
+        lead: Buffer,
+        other: Option<Buffer>,
+        lead_is_b: bool,
+        voice: Arc<Voice>,
+        global: Arc<Global>,
+        mix: f32,
+    ) -> Self {
+        BufSource {
+            channels: lead.channels.max(other.as_ref().map_or(0, |b| b.channels)),
+            lead,
+            other,
+            lead_is_b,
+            voice,
+            global,
+            mix,
+            chan: 0,
+            cur: None,
+        }
+    }
+
     fn follow_mix(&mut self) {
         let want = f32::from_bits(self.global.mix.load(Relaxed));
         let gap = want - self.mix;
@@ -610,6 +656,39 @@ impl Player {
             .ok_or_else(|| "nothing loaded there".into())
     }
 
+    /// What is heard now, ready to write to a file: one pass of the loop, or
+    /// the whole of the leading sample if nothing is looping. The level is
+    /// left out. Playback is not disturbed, and nothing done to it afterwards
+    /// changes the bounce.
+    pub fn bounce(&self) -> Result<Bounce, String> {
+        let g = self.inner.lock().map_err(|e| e.to_string())?;
+        let lead = g.slots[g.active].clone().ok_or("nothing loaded")?;
+        let mix = self.mix();
+        // One sample alone is only itself: its own channels, at any rate.
+        let other = (mix > 0.0 && mix < 1.0)
+            .then(|| g.slots[1 - g.active].clone())
+            .flatten();
+        if let Some(b) = &other {
+            if b.rate != lead.rate {
+                return Err(format!(
+                    "A is {} Hz and B is {} Hz: they need the same sample rate to be bounced together",
+                    lead.rate, b.rate
+                ));
+            }
+        }
+        let (from, to) = g.loop_secs.map_or((0, lead.frames()), |(start, end)| {
+            (to_frames(start, &lead), to_frames(end, &lead))
+        });
+        if from >= to {
+            return Err("the loop is past the end of this sample".into());
+        }
+        let voice = Voice::new(from, &lead, g.loop_secs);
+        Ok(Bounce {
+            src: BufSource::new(lead, other, g.active == 1, voice, Global::full(mix), mix),
+            frames: to - from,
+        })
+    }
+
     pub fn play(&self) -> Result<(), String> {
         let g = self.inner.lock().map_err(|e| e.to_string())?;
         let (Some(v), Some(b)) = (&g.voice, &g.slots[g.active]) else {
@@ -696,32 +775,77 @@ impl Player {
             return Ok(());
         };
         let other = g.slots[1 - g.active].clone();
-        let voice = Arc::new(Voice {
-            alive: AtomicBool::new(true),
-            pos: AtomicU64::new(to_frames(secs, &lead)),
-            loop_on: AtomicBool::new(false),
-            loop_start: AtomicU64::new(0),
-            loop_end: AtomicU64::new(0),
-        });
-        apply_loop(&voice, &lead, g.loop_secs);
+        let voice = Voice::new(to_frames(secs, &lead), &lead, g.loop_secs);
         g.voice = Some(voice.clone());
         self.tx
             .lock()
             .map_err(|e| e.to_string())?
-            .send(BufSource {
-                channels: lead
-                    .channels
-                    .max(other.as_ref().map_or(0, |b: &Buffer| b.channels)),
+            .send(BufSource::new(
                 lead,
                 other,
-                lead_is_b: g.active == 1,
+                g.active == 1,
                 voice,
-                global: self.global.clone(),
-                mix: from,
-                chan: 0,
-                cur: None,
-            })
+                self.global.clone(),
+                from,
+            ))
             .map_err(|_| "audio output thread has stopped".to_string())
+    }
+}
+
+/// A bounce ready to be written. It is the source the output would be given,
+/// read into a file instead, so the two cannot sound different.
+pub struct Bounce {
+    src: BufSource,
+    frames: u64,
+}
+
+#[derive(Debug, serde::Serialize)]
+pub struct Bounced {
+    pub duration: f64,
+    /// The loudest sample; over 1 was cut off at 1.
+    pub peak: f32,
+}
+
+impl Bounce {
+    /// Write a 24-bit WAV. It is built beside `path` and then moved there, so
+    /// a failure part-way leaves whatever was there before.
+    pub fn write(self, path: &Path) -> Result<Bounced, String> {
+        let mut part = path.as_os_str().to_owned();
+        part.push(".part");
+        let part = Path::new(&part);
+        let done = self.write_to(part).and_then(|b| {
+            std::fs::rename(part, path)
+                .map(|()| b)
+                .map_err(|e| e.to_string())
+        });
+        if done.is_err() {
+            let _ = std::fs::remove_file(part);
+        }
+        done.map_err(|e| format!("cannot write the bounce: {e}"))
+    }
+
+    fn write_to(self, path: &Path) -> Result<Bounced, String> {
+        const FULL: f32 = 8_388_608.0; // 2^23
+        let Bounce { src, frames } = self;
+        let (channels, rate) = (src.channels, src.lead.rate);
+        let spec = hound::WavSpec {
+            channels,
+            sample_rate: rate,
+            bits_per_sample: 24,
+            sample_format: hound::SampleFormat::Int,
+        };
+        let mut out = hound::WavWriter::create(path, spec).map_err(|e| e.to_string())?;
+        let mut peak = 0.0f32;
+        for s in src.take(frames as usize * channels as usize) {
+            peak = peak.max(s.abs());
+            let v = (s * FULL).round().clamp(-FULL, FULL - 1.0) as i32;
+            out.write_sample(v).map_err(|e| e.to_string())?;
+        }
+        out.finalize().map_err(|e| e.to_string())?;
+        Ok(Bounced {
+            duration: frames as f64 / rate as f64,
+            peak,
+        })
     }
 }
 
@@ -804,29 +928,8 @@ mod tests {
         pos: u64,
         l: Option<(f64, f64)>,
     ) -> BufSource {
-        let voice = Arc::new(Voice {
-            alive: AtomicBool::new(true),
-            pos: AtomicU64::new(pos),
-            loop_on: AtomicBool::new(false),
-            loop_start: AtomicU64::new(0),
-            loop_end: AtomicU64::new(0),
-        });
-        apply_loop(&voice, &a, l);
-        BufSource {
-            channels: a.channels.max(b.as_ref().map_or(0, |b| b.channels)),
-            lead: a,
-            other: b,
-            lead_is_b: false,
-            voice,
-            global: Arc::new(Global {
-                playing: AtomicBool::new(true),
-                volume: AtomicU32::new(1.0f32.to_bits()),
-                mix: AtomicU32::new(mix.to_bits()),
-            }),
-            mix,
-            chan: 0,
-            cur: None,
-        }
+        let voice = Voice::new(pos, &a, l);
+        BufSource::new(a, b, false, voice, Global::full(mix), mix)
     }
 
     fn flat(value: f32, frames: usize, channels: u16, rate: u32) -> Buffer {
@@ -1025,5 +1128,69 @@ mod tests {
         p.unload(1).unwrap();
         assert_eq!((st().loaded, st().duration), ([false, false], 0.0));
         assert!(p.play().is_err());
+    }
+
+    /// Bounce `p` to a scratch file and read it back.
+    fn bounced(p: &Player, name: &str) -> (Bounced, Buffer) {
+        let path = std::env::temp_dir().join(format!("nwave-{}-{name}.wav", std::process::id()));
+        let done = p.bounce().unwrap().write(&path).unwrap();
+        let back = decode(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        (done, back)
+    }
+
+    #[test]
+    fn a_bounce_is_what_is_heard() {
+        let p = Player::new();
+        assert!(p.bounce().is_err(), "nothing loaded");
+
+        // One sample, not looping: all of it, whatever the level is.
+        p.load(0, ramp(4)).unwrap();
+        p.set_volume(0.1);
+        let (done, back) = bounced(&p, "whole");
+        assert_eq!((back.channels, back.rate, back.frames()), (1, 1000, 4000));
+        assert_eq!(done.duration, 4.0);
+        near(&back.samples, &ramp(4).samples);
+
+        // Both, round one pass of the loop: sample for sample what the output
+        // is given, the shorter B repeating. The place and transport stay.
+        p.load(1, ramp(1)).unwrap();
+        p.set_mix(0.25).unwrap();
+        p.set_loop(Some((0.5, 3.0))).unwrap();
+        p.seek(2.0).unwrap();
+        let (done, back) = bounced(&p, "loop");
+        let heard: Vec<f32> = source(ramp(4), Some(ramp(1)), 0.25, 500, Some((0.5, 3.0)))
+            .take(2500)
+            .collect();
+        near(&back.samples, &heard);
+        assert!((done.peak - heard.iter().fold(0.0, |m: f32, s| m.max(*s))).abs() < 1e-6);
+        let st = p.status().unwrap();
+        assert_eq!((st.position, st.playing), (2.0, false));
+
+        // Past the end of the sample there is nothing to write.
+        p.set_loop(Some((5.0, 6.0))).unwrap();
+        assert!(p.bounce().is_err());
+    }
+
+    #[test]
+    fn a_bounce_needs_one_rate() {
+        let p = Player::new();
+        p.load(0, flat(0.5, 1000, 1, 1000)).unwrap();
+        p.load(1, flat(0.5, 2000, 2, 2000)).unwrap();
+        p.set_mix(0.5).unwrap();
+        assert!(p.bounce().err().unwrap().contains("same sample rate"));
+        // Alone, each bounces as itself.
+        p.select(1).unwrap();
+        let (_, back) = bounced(&p, "alone");
+        assert_eq!((back.channels, back.rate, back.frames()), (2, 2000, 2000));
+    }
+
+    #[test]
+    fn a_bounce_is_cut_off_not_wrapped_round() {
+        let p = Player::new();
+        p.load(0, flat(1.5, 100, 1, 1000)).unwrap();
+        let (done, back) = bounced(&p, "hot");
+        assert_eq!(done.peak, 1.5);
+        assert!(back.samples.iter().all(|s| *s > 0.99));
     }
 }

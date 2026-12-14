@@ -45,13 +45,15 @@ interface Props {
   /** Paths loaded in A and B, to mark their rows. */
   loaded: [string | null, string | null];
   onOpen: (slot: Slot, path: string) => void;
+  /** The last file written: a new one lists the folder again. */
+  written: string | null;
 }
 
 /** A plain folder browser: pick a root, walk down, click a file to audition
     it — or open a file directly, which brings its folder with it. The full
     library browser (coverage, clip/source views) is nsmpl's and comes over
     later. */
-export function Browser({ loaded, onOpen }: Props) {
+export function Browser({ loaded, onOpen, written }: Props) {
   const [places, setPlaces] = useState<[Place, Place]>(() => [recall(0), recall(1)]);
   const [entries, setEntries] = useState<Entry[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -90,7 +92,7 @@ export function Browser({ loaded, onOpen }: Props) {
     return () => {
       stale = true;
     };
-  }, [dir, target]);
+  }, [dir, target, written]);
 
   async function chooseRoot() {
     const picked = await open({
