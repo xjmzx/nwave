@@ -29,6 +29,19 @@ rodio = { version = "0.19", default-features = false, features = ["symphonia-all
 symphonia = { version = "0.5", default-features = false, features = ["all"] }
 # Writes the bounce.
 hound = "3.5"
+# Keys and signing; the suite's version.
+nostr = "0.43"
+
+# keyring 3 with no platform feature silently falls back to a store in memory,
+# so each platform names its backend (the suite's shape, see ndisc).
+[target.'cfg(target_os = "macos")'.dependencies]
+keyring = { version = "3", default-features = false, features = ["apple-native"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+keyring = { version = "3", default-features = false, features = ["sync-secret-service", "crypto-rust"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+keyring = { version = "3", default-features = false, features = ["windows-native"] }
 
 # Dev builds are optimised too: dependencies fully (they compile once), nwave
 # itself lightly. Otherwise decoding a long file takes half a minute.

@@ -7,7 +7,8 @@ direction, state and macOS test steps are in `docs/direction.md`.
 
 **Status: player and bounce.** Browse folders, load a sample, play, mark and loop a
 region, zoom, compare two files (A/B). Bounce what is heard, A and B
-as mixed, to a 24-bit WAV. No edits, no publishing, no keys yet.
+as mixed, to a 24-bit WAV. A Nostr key
+can be stored in the system keychain. No edits and no publishing yet.
 
 Playback is in Rust (`src-tauri/src/player.rs`): the file is decoded whole
 into memory and the output indexes it directly, so loops are exact to the

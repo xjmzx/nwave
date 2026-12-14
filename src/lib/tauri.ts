@@ -69,3 +69,14 @@ export const audioSetVolume = (volume: number) =>
   invoke<void>("audio_set_volume", { volume });
 export const audioSelect = (slot: Slot) => invoke<void>("audio_select", { slot });
 export const audioStatus = () => invoke<Status>("audio_status");
+
+export interface KeyInfo {
+  /** The public half; the secret never comes back out of Rust. */
+  npub: string | null;
+  /** A dev build, with a key of its own. */
+  dev: boolean;
+}
+
+export const keyShow = () => invoke<KeyInfo>("key_show");
+export const keyStore = (secret: string) => invoke<KeyInfo>("key_store", { secret });
+export const keyClear = () => invoke<KeyInfo>("key_clear");

@@ -196,14 +196,25 @@ heard to a WAV.
   not, a warning shows from the moment both are loaded. They still play
   together. A proper conversion can come later if it is missed.
 
-**Next: the key.** nshot's `src/key.rs` is the basis: the secret stays in Rust,
-is kept in the system keychain, and is read back to confirm it was stored.
+**Heard by the owner on Linux, 2026-12-14:** the bounce sounds good.
 
-- Separate keychain entry for dev builds.
+**Built: the key.** The button at the foot of the right strip. `src-tauri/src/key.rs`,
+after nshot's: an nsec is pasted once, kept in the system keychain, and read
+back from there to confirm it was stored. Only the public key ever comes back to
+the interface.
+
+- **Dev builds have their own entry**, `uk.fizx.nwave-dev` beside
+  `uk.fizx.nwave`, and the panel says "dev build". `make dev` is a dev build; a
+  binary from `make build` is not, even when run from the checkout.
 - **No "generate key" at all** (owner). nsmpl has one, and it can replace a
   stored key without asking. Here a key is only ever pasted in.
+- **A stored key is never replaced.** It has to be removed first, which asks.
+- A keychain that cannot be read says so, and takes no key until it can be.
+- The real keychain is tested on request, under a name of its own:
+  `cargo test --lib key -- --ignored`. Run on Linux; not yet on macOS, where an
+  unsigned dev build may ask for permission again after each rebuild.
 
-**Then: publishing** the bounce. nshot's `src/blossom.rs` for the upload, then a
+**Next: publishing** the bounce. nshot's `src/blossom.rs` for the upload, then a
 kind 1063 event, as the rest of the suite uses, with the `t` and `alt` tags of
 `clip.v1`. It may not be tested straight away. Open: `clip.v1` describes one
 source, and a bounce of A and B has two.
@@ -266,7 +277,7 @@ macOS results are in section 8.
 
 ## 7. Order of work
 
-**Now: bounce (built), then the key, then publishing** — section 4c, which
+**Now: bounce and key (built), then publishing** — section 4c, which
 brings step 6 forward. Steps 3 to 5 and 7 stay parked (section 2).
 
 1. ~~Player-only build, tested on Linux.~~ Done.

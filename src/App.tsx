@@ -3,6 +3,7 @@ import { getVersion } from "@tauri-apps/api/app";
 import { save } from "@tauri-apps/plugin-dialog";
 import { Download, Pause, Play, Repeat, SkipBack, Square, Volume2, ZoomIn, ZoomOut } from "lucide-react";
 import { Browser } from "./components/Browser";
+import { KeyButton } from "./components/KeyButton";
 import { Lanes } from "./components/Lanes";
 import { levelScale, Waveform } from "./components/Waveform";
 import {
@@ -469,6 +470,7 @@ export default function App() {
           </button>
           <span className="[writing-mode:vertical-rl]">edits</span>
           <span className="[writing-mode:vertical-rl]">publish</span>
+          <KeyButton className={cn(btn, "h-8 w-8")} />
         </aside>
       </div>
     </div>

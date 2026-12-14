@@ -1,3 +1,4 @@
+mod key;
 pub mod player;
 
 use player::{Bounced, Player, Status};
@@ -234,6 +235,48 @@ fn audio_status(player: State<Player>) -> Result<Status, String> {
     player.status()
 }
 
+#[derive(Serialize)]
+struct KeyInfo {
+    /// The public half; the secret never comes back out of Rust.
+    npub: Option<String>,
+    /// This is a dev build, with a key of its own.
+    dev: bool,
+}
+
+/// Keychain calls can wait on the system asking to unlock it, so they run off
+/// the main thread.
+async fn keychain(
+    f: impl FnOnce() -> Result<Option<nostr::PublicKey>, String> + Send + 'static,
+) -> Result<KeyInfo, String> {
+    use nostr::ToBech32;
+    let held = tauri::async_runtime::spawn_blocking(f)
+        .await
+        .map_err(|e| e.to_string())??;
+    Ok(KeyInfo {
+        npub: held
+            .map(|pk| pk.to_bech32())
+            .transpose()
+            .map_err(|e| e.to_string())?,
+        dev: key::DEV,
+    })
+}
+
+#[tauri::command]
+async fn key_show() -> Result<KeyInfo, String> {
+    keychain(|| Ok(key::load()?.map(|k| k.public_key()))).await
+}
+
+/// Store a pasted key. What comes back was read from the keychain.
+#[tauri::command]
+async fn key_store(secret: String) -> Result<KeyInfo, String> {
+    keychain(move || key::store(&secret).map(Some)).await
+}
+
+#[tauri::command]
+async fn key_clear() -> Result<KeyInfo, String> {
+    keychain(|| key::clear().map(|()| None)).await
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -253,7 +296,10 @@ pub fn run() {
             audio_set_loop,
             audio_set_volume,
             audio_select,
-            audio_status
+            audio_status,
+            key_show,
+            key_store,
+            key_clear
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
