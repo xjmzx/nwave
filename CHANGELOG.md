@@ -9,7 +9,8 @@ First version: a small player for samples and loops.
 - **Loop** a whole sample or a marked region, exact to the sample, with zoom and
   a ruler.
 - **A and B**: load two samples, switch between them or cross-fade. They share
-  one loop and stay in step. Each remembers its folder.
+  one loop and stay in step. Each remembers its folder. While both are heard,
+  their waveforms are drawn over each other, brighter where they overlap.
 - **Bounce** what is heard to a 24-bit WAV, one pass of the loop.
 - **Nostr key**: paste one in and it is kept in the system keychain. Nothing uses
   it yet; publishing comes later.

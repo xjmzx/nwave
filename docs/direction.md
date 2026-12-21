@@ -83,9 +83,10 @@ edits turns out better — especially on a small screen — it can replace it.
 
 ## 4a. Loops, zoom and the A/B lines (2026-12-13)
 
-One waveform is on screen: the sample being heard. Under it, one thin line per
-loaded sample on the same time scale, always whole length, with the loop as its
-thick part. The bright line is playing.
+One waveform is on screen: the sample being heard, or both over each other when
+A and B are mixed (section 4b). Under it, one thin line per loaded sample on the
+same time scale, always whole length, with the loop as its thick part. The bright
+line is playing.
 
 | To | Do |
 |---|---|
@@ -143,10 +144,14 @@ itself (owner, 2026-12-13): only play does.
 - One voice reads both samples from one position, so they cannot drift apart.
   Each end of the fade is that sample alone; a switch is a quick fade (about
   5 ms) between them.
-- **B follows A.** While both are heard, A's length and loop count and A's
-  waveform is shown. A B longer than A is heard only as far as A goes.
+- **B follows A.** While both are heard, A's length and loop count.
+  A B longer than A is heard only as far as A goes.
 - **A shorter B repeats** within the loop, so two bars fill four. With no loop
   it plays once and is silent until A ends.
+- **Both waveforms show, over each other** (owner, 2026-12-22). Each is as bright
+  as its share of the cross-fade, and where they overlap the two add up to the
+  brightness of one alone: a bright core with a dimmer edge. A shorter B is drawn
+  repeating, by the same rule the player uses (`src/lib/overlay.ts`).
 - **The two levels add up to one**, so samples that do not clip alone do not
   clip together. The cost is that different samples sound somewhat quieter
   together than either alone.

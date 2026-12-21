@@ -333,6 +333,9 @@ export default function App() {
             <Waveform
               sample={active}
               slot={status.slot}
+              other={both ? samples[1] : null}
+              mix={status.mix}
+              loopStart={status.looping ? status.looping[0] : null}
               scale={scale}
               total={total}
               view={view}

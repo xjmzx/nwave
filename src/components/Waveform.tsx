@@ -1,11 +1,18 @@
 import { useEffect, useRef, useState } from "react";
 import { audioPeaks, type Detail, type Loaded, type Slot } from "../lib/tauri";
+import { parts, pieces } from "../lib/overlay";
 import { rulerLabel, rulerStep, slide, zoom, type Span } from "../lib/view";
 
 interface Props {
-  /** The sample being heard. */
+  /** The sample being heard, or A when both are. */
   sample: Loaded | null;
   slot: Slot;
+  /** B, when both are heard: drawn over A. */
+  other: Loaded | null;
+  /** The cross-fade: how much of the brightness is B's. */
+  mix: number;
+  /** Where the loop starts, from which a shorter B repeats; null is no loop. */
+  loopStart: number | null;
   /** Vertical magnification, from `levelScale`. Drawing only. */
   scale: number;
   /** Length of the time scale: the longer of A and B, so that switching does
@@ -57,25 +64,59 @@ export function levelScale(all: (number[] | null | undefined)[]): number {
   return top > 0 ? Math.min(MAX_SCALE, Math.max(1, 1 / top)) : 1;
 }
 
+type Fine = Detail & { of: Loaded };
+
+/** Zoomed in, the overview is too coarse: fetch the stretch on screen at full
+    density, with a window's width either side so a small move has it already.
+    Until it arrives the overview is drawn, blocky but in the right place. */
+function useDetail(
+  sample: Loaded | null, slot: Slot, view: Span | null, loopStart: number | null, width: number,
+): Fine[] {
+  const [detail, setDetail] = useState<Fine[]>([]);
+  const [v0, v1] = view ?? [0, 0];
+  useEffect(() => {
+    if (!sample || !view) {
+      setDetail([]);
+      return;
+    }
+    let live = true;
+    const len = v1 - v0;
+    const density = Math.max(DETAIL, Math.ceil(width) + 2) / len;
+    const timer = setTimeout(() => {
+      const wanted = parts(pieces(v0 - len, v1 + len, sample.duration, loopStart));
+      Promise.all(wanted.map(([a, b]) => audioPeaks(slot, a, b, Math.ceil((b - a) * density) + 2)))
+        .then((d) => live && setDetail(d.map((x) => ({ ...x, of: sample }))))
+        .catch(() => {});
+    }, 40);
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  }, [sample, slot, view, v0, v1, loopStart, width]); // eslint-disable-line react-hooks/exhaustive-deps
+  return detail;
+}
+
 type Drag =
   | { kind: "new"; x0: number; t0: number; moved: boolean }
   | { kind: "edge"; fixed: number }
   | { kind: "move"; x0: number; from: Span }
   | { kind: "pan"; x0: number; from: Span; moved: boolean };
 
-/** One sample against a time ruler. Click to move the playhead, drag to mark a
+/** One sample against a time ruler, or A and B over each other when both are
+    heard: each as bright as its share of the mix, adding up where they overlap
+    to the brightness of one alone. Click to move the playhead, drag to mark a
     region, drag its edges to adjust it or its bar in the ruler to move it;
     scroll to zoom. Drawn from peaks the backend computed — no audio passes
     through the webview. */
 export function Waveform(p: Props) {
-  const { sample, slot, scale, total, view, position, playing, region } = p;
+  const { sample, slot, other, mix, loopStart, scale, total, view, position, playing, region } = p;
   const wrap = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const [size, setSize] = useState({ w: 0, h: 0 });
   /** A region being dragged out, in seconds, before it is committed. */
   const [draft, setDraft] = useState<Span | null>(null);
   const drag = useRef<Drag | null>(null);
-  const [detail, setDetail] = useState<(Detail & { of: Loaded }) | null>(null);
+  const layer = useRef<HTMLCanvasElement | null>(null);
 
   const [v0, v1] = view ?? [0, total];
   const span = v1 - v0;
@@ -90,26 +131,8 @@ export function Waveform(p: Props) {
     return () => ro.disconnect();
   }, []);
 
-  // Zoomed in, the overview is too coarse: fetch this stretch at full density,
-  // with a window's width either side so a small move has it already. Until it
-  // arrives the overview is drawn, blocky but in the right place.
-  useEffect(() => {
-    if (!sample || !view) {
-      setDetail(null);
-      return;
-    }
-    let live = true;
-    const len = v1 - v0;
-    const timer = setTimeout(() => {
-      audioPeaks(slot, v0 - len, v1 + len, 3 * Math.max(DETAIL, Math.ceil(size.w) + 2))
-        .then((d) => live && setDetail({ ...d, of: sample }))
-        .catch(() => {});
-    }, 40);
-    return () => {
-      live = false;
-      clearTimeout(timer);
-    };
-  }, [sample, slot, view, v0, v1, size.w]);
+  const detail = useDetail(sample, slot, view, null, size.w);
+  const otherDetail = useDetail(other, 1, view, loopStart, size.w);
 
   // Follow the playhead: when it runs out of a zoomed view, turn the page.
   // Only if it was in view just before, so looking elsewhere is left alone, and
@@ -139,7 +162,6 @@ export function Waveform(p: Props) {
     const mid = RULER + (size.h - RULER) / 2;
     const half = ((size.h - RULER) / 2) * 0.95;
     const x = (t: number) => ((t - v0) / span) * size.w;
-    const fg = token("--c-fg");
     const muted = token("--c-muted");
 
     if (shown) {
@@ -150,55 +172,88 @@ export function Waveform(p: Props) {
     g.fillStyle = token("--c-muted", 0.35);
     g.fillRect(0, mid, Math.min(size.w, x(duration)), 1);
 
-    const base = { start: 0, end: duration, exact: false, peaks: sample.peaks };
-    const fine = detail && detail.of === sample && view ? detail : null;
-    const pxPerSample = size.w / (span * sample.sample_rate);
     const played = x(position);
+    // The waveforms go on a layer of their own, where A and B add up without
+    // also adding to the region's shading.
+    const waves = (layer.current ??= document.createElement("canvas"));
+    waves.width = cv.width;
+    waves.height = cv.height;
+    const w = waves.getContext("2d");
+    if (!w) return;
+    w.scale(dpr, dpr);
+    if (other) w.globalCompositeOperation = "lighter";
 
-    if (fine?.exact && pxPerSample >= 1 && fine.start <= v0 && fine.end >= Math.min(v1, duration)) {
-      // Closer than one sample a pixel: join the samples themselves, and mark
-      // each one when there is room to.
-      const n = fine.peaks.length / 2;
-      const at = (i: number) => x(fine.start + i / sample.sample_rate);
-      const a = Math.max(0, Math.floor((v0 - fine.start) * sample.sample_rate) - 1);
-      const b = Math.min(n - 1, Math.ceil((v1 - fine.start) * sample.sample_rate) + 1);
-      const trace = (colour: string, from: number, to: number) => {
-        if (to <= from) return;
-        g.save();
-        g.beginPath();
-        g.rect(from, 0, to - from, size.h);
-        g.clip();
-        g.strokeStyle = g.fillStyle = colour;
-        g.lineWidth = 1.5;
-        g.beginPath();
-        for (let i = a; i <= b; i++) g.lineTo(at(i), mid - fine.peaks[i * 2] * scale * half);
-        g.stroke();
-        if (pxPerSample >= 6) {
-          for (let i = a; i <= b; i++) {
-            g.fillRect(at(i) - 2, mid - fine.peaks[i * 2] * scale * half - 2, 4, 4);
-          }
-        }
-        g.restore();
-      };
-      trace(fg, 0, Math.min(size.w, played));
-      trace(muted, Math.max(0, played), size.w);
-    } else {
+    const draw = (of: Loaded, fine: Fine[], repeatFrom: number | null, share: number) => {
+      const bright = token("--c-fg", share);
+      const dim = token("--c-muted", share);
+      const base = { start: 0, end: of.duration, exact: false, peaks: of.peaks };
+      const have = view ? fine.filter((d) => d.of === of) : [];
+      const pxPerSample = size.w / (span * of.sample_rate);
+      // As long as the leader at most: that is where the player stops or loops.
+      const shows = pieces(v0, Math.min(v1, duration), of.duration, repeatFrom);
+      const slack = 1 / of.sample_rate;
+      const exact = shows.map((s) =>
+        have.find((d) => d.exact && d.start <= s.from - s.shift + slack && d.end >= s.to - s.shift - slack),
+      );
+
+      if (pxPerSample >= 1 && exact.every((d) => d)) {
+        // Closer than one sample a pixel: join the samples themselves, and mark
+        // each one when there is room to.
+        shows.forEach((s, k) => {
+          const d = exact[k]!;
+          const n = d.peaks.length / 2;
+          const at = (i: number) => x(d.start + s.shift + i / of.sample_rate);
+          const a = Math.max(0, Math.floor((s.from - s.shift - d.start) * of.sample_rate) - 1);
+          const b = Math.min(n - 1, Math.ceil((s.to - s.shift - d.start) * of.sample_rate) + 1);
+          const trace = (colour: string, from: number, to: number) => {
+            if (to <= from) return;
+            w.save();
+            w.beginPath();
+            w.rect(from, 0, to - from, size.h);
+            w.clip();
+            w.strokeStyle = w.fillStyle = colour;
+            w.lineWidth = 1.5;
+            w.beginPath();
+            for (let i = a; i <= b; i++) w.lineTo(at(i), mid - d.peaks[i * 2] * scale * half);
+            w.stroke();
+            if (pxPerSample >= 6) {
+              for (let i = a; i <= b; i++) {
+                w.fillRect(at(i) - 2, mid - d.peaks[i * 2] * scale * half - 2, 4, 4);
+              }
+            }
+            w.restore();
+          };
+          const [l, r] = [Math.max(0, x(s.from)), Math.min(size.w, x(s.to))];
+          trace(bright, l, Math.min(r, played));
+          trace(dim, Math.max(l, played), r);
+        });
+        return;
+      }
+
       let before: [number, number] | null = null;
+      let k = 0;
       for (let px = 0; px < size.w; px++) {
         const t0 = v0 + (px / size.w) * span;
         const t1 = v0 + ((px + 1) / size.w) * span;
-        if (t0 >= duration) break;
-        const src = fine && t0 >= fine.start && t0 < fine.end ? fine : base;
-        const n = src.peaks.length / 2;
-        const per = n / (src.end - src.start);
-        // Each pixel column covers a run of peak pairs; take their extremes.
-        const a = Math.max(0, Math.floor((t0 - src.start) * per + 1e-6));
-        const b = Math.max(a + 1, Math.floor((t1 - src.start) * per + 1e-6));
+        while (k < shows.length && shows[k].to <= t0) k++;
+        if (k >= shows.length) break;
         let lo = 1;
         let hi = -1;
-        for (let i = a; i < b && i < n; i++) {
-          lo = Math.min(lo, src.peaks[i * 2]);
-          hi = Math.max(hi, src.peaks[i * 2 + 1]);
+        // A column can take in the end of one repeat and the start of the next.
+        for (let j = k; j < shows.length && shows[j].from < t1; j++) {
+          const s = shows[j];
+          const s0 = Math.max(t0, s.from) - s.shift;
+          const s1 = Math.min(t1, s.to) - s.shift;
+          const src = have.find((d) => s0 >= d.start && s0 < d.end) ?? base;
+          const n = src.peaks.length / 2;
+          const per = n / (src.end - src.start);
+          // Each pixel column covers a run of peak pairs; take their extremes.
+          const a = Math.max(0, Math.floor((s0 - src.start) * per + 1e-6));
+          const b = Math.max(a + 1, Math.floor((s1 - src.start) * per + 1e-6));
+          for (let i = a; i < b && i < n; i++) {
+            lo = Math.min(lo, src.peaks[i * 2]);
+            hi = Math.max(hi, src.peaks[i * 2 + 1]);
+          }
         }
         if (hi < lo) continue;
         let [l, h] = [lo, hi];
@@ -211,10 +266,14 @@ export function Waveform(p: Props) {
         before = [lo, hi];
         const top = mid - h * scale * half;
         const bottom = mid - l * scale * half;
-        g.fillStyle = px < played ? fg : muted;
-        g.fillRect(px, top, 1, Math.max(1, bottom - top));
+        w.fillStyle = px < played ? bright : dim;
+        w.fillRect(px, top, 1, Math.max(1, bottom - top));
       }
-    }
+    };
+
+    draw(sample, detail, null, other ? 1 - mix : 1);
+    if (other) draw(other, otherDetail, loopStart, mix);
+    g.drawImage(waves, 0, 0, size.w, size.h);
 
     // The ruler.
     const { major, minor } = rulerStep([v0, v1], size.w);
@@ -242,7 +301,7 @@ export function Waveform(p: Props) {
       g.fillStyle = token("--c-accent");
       g.fillRect(Math.min(size.w - 1, played), 0, 1, size.h);
     }
-  }, [sample, detail, scale, view, v0, v1, span, duration, position, shown, size]);
+  }, [sample, detail, other, otherDetail, mix, loopStart, scale, view, v0, v1, span, duration, position, shown, size]);
 
   // Scroll zooms at the cursor; sideways, or with Shift, moves along. Not a
   // React handler: those are passive and cannot stop the page scrolling.
