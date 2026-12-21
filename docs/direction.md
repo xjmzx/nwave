@@ -212,9 +212,9 @@ the interface.
 - **A stored key is never replaced.** It has to be removed first, which asks.
 - A keychain that cannot be read says so, and takes no key until it can be.
 - The real keychain is tested on request, under a name of its own:
-  `cargo test --lib key -- --ignored`. Passes on Linux and macOS. Not yet
-  tried on macOS: whether an unsigned dev build asks for permission again after
-  each rebuild.
+  `cargo test --lib key -- --ignored`. Passes on Linux and macOS. On
+  macOS, a dev build has to be allowed to read the key again after a rebuild
+  (section 8).
 
 **Next: publishing** the bounce. nshot's `src/blossom.rs` for the upload, then a
 kind 1063 event, as the rest of the suite uses, with the `t` and `alt` tags of
@@ -381,7 +381,22 @@ was not repeated on this date, and has not been tried on a Bluetooth speaker or
 headphones, which may disconnect while the Mac sleeps. Use Apple menu > Sleep,
 wait a full minute, wake the Mac, and note where the sound comes back.
 
-**Not tried yet:** the key button in the app.
+**Key button: passes** (the owner, in the app, the same day, with throwaway
+keys in a dev build):
+
+- A key is stored, read back, and still there after quitting and starting again.
+- `hello` is refused as not being an nsec or 64 hex digits.
+- Removing a key and storing another works; the keychain then holds one entry.
+- With access denied, the panel says it cannot read the keychain, not that
+  there is no key. Try again brings the key back once access is allowed.
+
+**macOS asks before a rebuilt nwave may read the key.** It asked after each of
+the four rebuilds with a key stored. A dev build is signed ad hoc, so its
+signature changes with every build, even from the same source. Allow covers
+one read, and showed two windows for one Try again. Always Allow holds when the
+same build is started again. Whether it holds across a rebuild was not checked
+on its own, but the changing signature suggests not. A build signed with a
+certificate has not been tested.
 
 **Found on the way:** the "Saved …" message stays after other samples are
 loaded, and then reads as if it were about those. Clearing it on load would do.
