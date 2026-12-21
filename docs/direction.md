@@ -196,7 +196,8 @@ heard to a WAV.
   not, a warning shows from the moment both are loaded. They still play
   together. A proper conversion can come later if it is missed.
 
-**Heard by the owner on Linux, 2026-12-14:** the bounce sounds good.
+**Heard by the owner on Linux, 2026-12-14, and on macOS, 2026-12-21:** the
+bounce sounds good. The macOS checks are in section 8.
 
 **Built: the key.** The button at the foot of the right strip. `src-tauri/src/key.rs`,
 after nshot's: an nsec is pasted once, kept in the system keychain, and read
@@ -211,8 +212,9 @@ the interface.
 - **A stored key is never replaced.** It has to be removed first, which asks.
 - A keychain that cannot be read says so, and takes no key until it can be.
 - The real keychain is tested on request, under a name of its own:
-  `cargo test --lib key -- --ignored`. Run on Linux; not yet on macOS, where an
-  unsigned dev build may ask for permission again after each rebuild.
+  `cargo test --lib key -- --ignored`. Passes on Linux and macOS. Not yet
+  tried on macOS: whether an unsigned dev build asks for permission again after
+  each rebuild.
 
 **Next: publishing** the bounce. nshot's `src/blossom.rs` for the upload, then a
 kind 1063 event, as the rest of the suite uses, with the `t` and `alt` tags of
@@ -352,6 +354,25 @@ how the output device is opened and released:
   and hard to mark a region on. Fixed the same day: the drawing is magnified to
   fill the height, up to 32 times, and says so ("level ×4.2"). The sound is
   untouched. A and B share one scale, so a level difference between them shows.
+
+### Results, 2026-12-21: bounce, key and folders
+
+The same Mac, macOS 27.3, a dev build of `main` at `d5de36b`. All pass.
+
+| Check | Result |
+|---|---|
+| Bounce of A and B | two 105 BPM loops, cross-faded 73% to B: the file is that mix of the two originals to within one 24-bit step, and exactly 4 bars long. Sounds right, and loops cleanly |
+| Bounce of a marked section | 2.36 s of one FLAC: sample for sample the same as that part of the track |
+| Different sample rates | 44.1 kHz with 48 kHz: the warning shows, both play, and bounce is greyed out |
+| A and B folders | both come back after quitting and starting again |
+| Keychain self-test | passes, and leaves nothing behind |
+
+**Not tried yet:** the key button in the app, and the audio switching and sleep
+tests above.
+
+**Found on the way:** the "Saved …" message stays after other samples are
+loaded, and then reads as if it were about those. Clearing it on load would do.
+Not changed.
 
 ### How to run it
 
