@@ -151,7 +151,8 @@ itself (owner, 2026-12-13): only play does.
 - **Both waveforms show, over each other** (owner, 2026-12-22). Each is as bright
   as its share of the cross-fade, and where they overlap the two add up to the
   brightness of one alone: a bright core with a dimmer edge. A shorter B is drawn
-  repeating, by the same rule the player uses (`src/lib/overlay.ts`).
+  repeating, by the same rule the player uses (`src/lib/overlay.ts`). Seen by
+  the owner on Linux and macOS the same day, no issues.
 - **The two levels add up to one**, so samples that do not clip alone do not
   clip together. The cost is that different samples sound somewhat quieter
   together than either alone.
