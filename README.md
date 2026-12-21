@@ -1,14 +1,29 @@
 # nwave
 
-Audio sample editor for the n-suite: open a library, audition one sample,
-edit it, save a version, publish it. Successor in intent to nsmpl; the design
-is in `xjmzx/nsmpl`, `docs/sample-editor-design-2026-10-06.md`; the current
-direction, state and macOS test steps are in `docs/direction.md`.
+A small audio player for working with samples and loops. Play a file, loop all
+of it or a part, compare two, and save what you hear.
 
-**Status: player and bounce.** Browse folders, load a sample, play, mark and loop a
-region, zoom, compare two files (A/B). Bounce what is heard, A and B
-as mixed, to a 24-bit WAV. A Nostr key
-can be stored in the system keychain. No edits and no publishing yet.
+- **Browse** folders, or open a file directly: FLAC, MP3, AAC/M4A, WAV, AIFF, Ogg.
+- **Loop** the whole sample or a marked region, exact to the sample. Zoom in to
+  place it.
+- **Compare or mix** two samples, A and B, with a cross-fade. They share one loop
+  and stay in step.
+- **Bounce** what is heard to a 24-bit WAV.
+- **Store a Nostr key** in the system keychain, ready for publishing, which is
+  not built yet.
+
+Files are never changed. Opus is not supported, nor files longer than about 45
+minutes.
+
+## Install
+
+Linux (`.deb`) and Apple silicon Macs (`.dmg`), from the
+[releases](https://github.com/xjmzx/nwave/releases). The macOS app is not
+signed with a certificate: the first launch is blocked until you allow it in
+System Settings, Privacy & Security. macOS may also ask before nwave reads a
+stored key, and again after an update.
+
+## Build
 
 Playback is in Rust (`src-tauri/src/player.rs`): the file is decoded whole
 into memory and the output indexes it directly, so loops are exact to the
@@ -27,4 +42,4 @@ cd src-tauri && NWAVE_TEST_FILES="/path/a.flac:/path/b.m4a" \
   cargo test --release --test player_smoke -- --nocapture
 ```
 
-The icon is nsmpl's, as a placeholder.
+Design, state and test results: [docs/direction.md](docs/direction.md).

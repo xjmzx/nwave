@@ -259,7 +259,7 @@ macOS results are in section 8.
   loaded.
 - Pause and loop wraps cut the signal hard; no short fade is applied.
 - The browser is a stand-in for nsmpl's.
-- The icon is nsmpl's, as a placeholder.
+- ~~The icon is nsmpl's, as a placeholder.~~ It has its own since 2026-12-21.
 
 ## 6. Parts from nsmpl
 
@@ -390,6 +390,10 @@ keys in a dev build):
 - With access denied, the panel says it cannot read the keychain, not that
   there is no key. Try again brings the key back once access is allowed.
 
+**Key button on Linux, the same day:** a key pasted into a dev build is in the
+login keychain, matches its npub, and is still there after quitting and starting
+again.
+
 **macOS asks before a rebuilt nwave may read the key.** It asked after each of
 the four rebuilds with a key stored. A dev build is signed ad hoc, so its
 signature changes with every build, even from the same source. Allow covers
@@ -399,8 +403,8 @@ on its own, but the changing signature suggests not. A build signed with a
 certificate has not been tested.
 
 **Found on the way:** the "Saved …" message stays after other samples are
-loaded, and then reads as if it were about those. Clearing it on load would do.
-Not changed.
+loaded, and then reads as if it were about those. Fixed the same day: loading or
+emptying A or B clears it.
 
 ### How to run it
 

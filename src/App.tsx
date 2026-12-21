@@ -114,6 +114,8 @@ export default function App() {
       const info = await audioLoad(slot, path);
       const sample = { ...info, path };
       setSamples((s) => (slot ? [s[0], sample] : [sample, s[1]]));
+      // The last bounce was of what was loaded before.
+      setBounced(null);
       // With the other slot in use this is a comparison: the loop, the place
       // and the transport all carry on. On its own it is a new start.
       if (!before.loaded[other]) {
@@ -195,6 +197,7 @@ export default function App() {
     audioUnload(slot)
       .then(() => {
         setSamples((s) => (slot ? [s[0], null] : [null, s[1]]));
+        setBounced(null);
         // Whichever was heard, it is the other one now.
         setStatus((s) => ({ ...s, slot: slot ? 0 : 1, mix: slot ? 0 : 1 }));
       })

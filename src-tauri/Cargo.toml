@@ -1,7 +1,7 @@
 [package]
 name = "nwave"
-version = "0.0.1"
-description = "Audio sample editor"
+version = "0.1.0"
+description = "Audio player and looper"
 authors = ["xjmzx"]
 edition = "2021"
 

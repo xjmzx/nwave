@@ -2,11 +2,11 @@
 Type=Application
 Version=1.0
 Name=nwave
-GenericName=Audio Sample Editor
-Comment=Audition and edit audio samples (ndisc suite)
+GenericName=Audio Player
+Comment=Play, loop and compare audio samples
 Exec=@BINDIR@/nwave
 Icon=@ICONDIR@/nwave.svg
 Terminal=false
 Categories=AudioVideo;Audio;Utility;
-Keywords=audio;samples;loop;edit;wave;
+Keywords=audio;samples;loop;bounce;wave;
 StartupNotify=true

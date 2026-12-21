@@ -1,0 +1,106 @@
+name: Test
+
+# Runs on every push to main and on pull requests, and release.yml calls it
+# before building anything, so a tag whose tests fail publishes nothing. Same
+# shape as nid's. Linux and macOS, the two systems nwave is released for.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      ref:
+        description: "Ref to test; the caller's own when empty"
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+# A newer push makes the older run's answer irrelevant. Called from a release,
+# github.workflow is "Release", and those runs are never cancelled.
+concurrency:
+  group: test-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.workflow == 'Test' }}
+
+jobs:
+  test:
+    name: Test ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      # Report every system's verdict, not just the first to fail.
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-22.04, name: Linux x86_64 }
+          - { os: macos-15, name: macOS arm64 }
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+
+      # As in release.yml, plus a Secret Service (gnome-keyring), its client
+      # (gdbus) and a session bus for the keychain test.
+      - name: Install Tauri system deps
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libasound2-dev \
+            libdbus-1-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            libxdo-dev \
+            build-essential \
+            curl wget file \
+            dbus gnome-keyring libglib2.0-bin
+
+      - name: Setup Node
+        uses: actions/setup-node@v6
+        with:
+          node-version: "20"
+          cache: "npm"
+
+      # The version in rust-toolchain.toml.
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@1.92
+
+      - name: Cache cargo target
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          key: test-${{ matrix.os }}
+
+      - name: Install npm deps
+        run: npm ci
+
+      # Typechecks, and must come before cargo: tauri's build script needs ../dist.
+      - name: Typecheck + frontend build
+        run: npm run build
+
+      # The runners have no sound output. The player tests do not need one, and
+      # player_smoke, which does, skips itself unless it is given files.
+      - name: Rust tests
+        working-directory: src-tauri
+        run: cargo test --locked --all-targets
+
+      # Ignored by default because it writes a throwaway entry to the real
+      # keychain.
+      - name: Keychain test (macOS)
+        if: runner.os == 'macOS'
+        working-directory: src-tauri
+        run: cargo test --locked --lib -- --ignored
+
+      - name: Keychain test (Secret Service)
+        if: runner.os == 'Linux'
+        working-directory: src-tauri
+        run: |
+          dbus-run-session -- bash -ec '
+            printf "\n" | gnome-keyring-daemon --unlock --components=secrets >/dev/null
+            cargo test --locked --lib -- --ignored
+          '
