@@ -284,7 +284,7 @@ brings step 6 forward. Steps 3 to 5 and 7 stay parked (section 2).
 
 1. ~~Player-only build, tested on Linux.~~ Done.
 2. ~~Test the same build on macOS.~~ Done on built-in speakers, 2026-12-13;
-   audio switching and sleep to be tested a little later (section 8).
+   audio switching on 2026-12-21; sleep might be run again (section 8).
 3. First edits: trim to the region, gain, fades — rendered by ffmpeg into slot
    B, compared against A.
 4. Saving a version (where versions live is undecided).
@@ -329,7 +329,8 @@ position check and fails it without anything being wrong.
   the log puts 4 s between the display coming on and the full wake.
 
 **To test a little later** (the owner's call), together, since both come down to
-how the output device is opened and released:
+how the output device is opened and released. Switching has since passed; see
+the 2026-12-21 results below:
 
 - Audio switching: Bluetooth, AirPlay, headphones, and changing the output
   device during playback.
@@ -367,8 +368,20 @@ The same Mac, macOS 27.3, a dev build of `main` at `d5de36b`. All pass.
 | A and B folders | both come back after quitting and starting again |
 | Keychain self-test | passes, and leaves nothing behind |
 
-**Not tried yet:** the key button in the app, and the audio switching and sleep
-tests above.
+**Audio switching: passes in every direction** (the owner, by ear, the same
+day), between a Bluetooth speaker, headphones and the built-in speakers, while
+playing. The sound follows the Mac's output, and when headphones are
+disconnected it goes back to the output used before. There is a short delay
+before sound starts on Bluetooth, as in other audio software, and no lag on
+headphones or speakers. nwave logged no errors. AirPlay has not been tried.
+
+**Sleep: might be worth running again.** It passed on 2026-12-13 on the
+built-in speakers, and the code that opens the output has not changed since. It
+was not repeated on this date, and has not been tried on a Bluetooth speaker or
+headphones, which may disconnect while the Mac sleeps. Use Apple menu > Sleep,
+wait a full minute, wake the Mac, and note where the sound comes back.
+
+**Not tried yet:** the key button in the app.
 
 **Found on the way:** the "Saved …" message stays after other samples are
 loaded, and then reads as if it were about those. Clearing it on load would do.
